@@ -1,0 +1,41 @@
+package dev.yummyglass.app
+
+import kotlinx.serialization.json.*
+
+internal data class VideoSource(
+    val id: Long,
+    val dubbing: String?,
+    val provider: String?,
+    val embedUrl: String?
+)
+
+internal data class Episode(
+    val number: String,
+    val index: Double?,
+    val sources: List<VideoSource>
+)
+
+internal fun parseEpisodeDirectory(json: String): List<Episode> {
+    val root = Json.parseToJsonElement(json) as? JsonObject
+    val entries = root?.get("response") as? JsonArray
+        ?: throw IllegalArgumentException("Missing episode response")
+    data class Entry(val number: String, val index: Double?, val source: VideoSource)
+    fun JsonObject.text(key: String) = (get(key) as? JsonPrimitive)?.contentOrNull
+        ?.trim()?.takeIf { it.isNotBlank() }
+    val videos = entries.mapNotNull { element ->
+        val item = element as? JsonObject ?: return@mapNotNull null
+        val id = (item["video_id"] as? JsonPrimitive)?.longOrNull?.takeIf { it > 0 }
+            ?: return@mapNotNull null
+        val number = item.text("number") ?: return@mapNotNull null
+        val index = (item["index"] as? JsonPrimitive)?.doubleOrNull?.takeIf { it.isFinite() }
+        val metadata = item["data"] as? JsonObject
+        Entry(number, index, VideoSource(
+            id, metadata?.text("dubbing"), metadata?.text("player"),
+            safePublicHttpsUrl(item.text("iframe_url"))
+        ))
+    }.distinctBy { it.source.id }
+    return videos.groupBy { it.number }.map { (number, options) ->
+        Episode(number, options.mapNotNull { it.index }.minOrNull(), options.map { it.source })
+    }.sortedWith(compareBy<Episode> { it.index ?: it.number.toDoubleOrNull() ?: Double.POSITIVE_INFINITY }
+        .thenBy { it.number })
+}

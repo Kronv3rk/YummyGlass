@@ -78,6 +78,11 @@ class YummyApi(private val token: String) {
         parseDetail(request("$BASE/anime/$id"))
     }
 
+    internal suspend fun episodes(id: String): List<Episode> = withContext(Dispatchers.IO) {
+        require(id.matches(Regex("[1-9][0-9]{0,9}")))
+        parseEpisodeDirectory(request("$BASE/anime/$id/videos"))
+    }
+
     private fun request(url: String): String {
         val connection = URI.create(url).toURL().openConnection() as HttpURLConnection
         try {

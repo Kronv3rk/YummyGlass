@@ -72,6 +72,11 @@ private fun YummyGlass() {
         var detailError by remember { mutableStateOf<String?>(null) }
         var retry by remember { mutableIntStateOf(0) }
         var detailRetry by remember { mutableIntStateOf(0) }
+        var showEpisodes by remember { mutableStateOf(false) }
+        var episodes by remember(selected?.id) { mutableStateOf<List<Episode>>(emptyList()) }
+        var episodesLoading by remember(selected?.id) { mutableStateOf(false) }
+        var episodesError by remember(selected?.id) { mutableStateOf<String?>(null) }
+        var episodesRetry by remember { mutableIntStateOf(0) }
         val api = remember { BuildConfig.YUMMY_APPLICATION_TOKEN.takeIf { it.isNotBlank() }?.let(::YummyApi) }
         LaunchedEffect(api, query, retry, requestedOffset) {
             if (requestedOffset == 0) paging = CatalogPaging()
@@ -98,10 +103,21 @@ private fun YummyGlass() {
                 finally { detailLoading = false }
             }
         }
+        LaunchedEffect(api, selected?.id, showEpisodes, episodesRetry) {
+            val item = selected
+            if (api != null && item != null && showEpisodes) {
+                episodesLoading = true
+                episodesError = null
+                try { episodes = api.episodes(item.id) }
+                catch (e: CancellationException) { throw e }
+                catch (e: Exception) { episodesError = errorMessage(e) }
+                finally { episodesLoading = false }
+            }
+        }
         val results = if (api == null) searchCatalog(sampleCatalog, query) else paging.items
         val background = if (dark) listOf(Color(0xFF101A30), Color(0xFF291F42), Color(0xFF0A1421))
             else listOf(Color(0xFFE5EFFF), Color(0xFFF4E7FA), Color(0xFFE7F4F7))
-        BackHandler(enabled = selected != null) { selected = null; detail = null }
+        BackHandler(enabled = selected != null) { if (showEpisodes) showEpisodes = false else { selected = null; detail = null } }
         Box(Modifier.fillMaxSize().background(Brush.linearGradient(background)).safeDrawingPadding()) {
             Column(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 12.dp)) {
                 val current = selected
@@ -146,7 +162,7 @@ private fun YummyGlass() {
                             contentPadding = PaddingValues(bottom = 16.dp)
                         ) {
                             items(results, key = { it.id }) { anime ->
-                                AnimeCard(anime, dark) { detail = null; selected = anime }
+                                AnimeCard(anime, dark) { detail = null; showEpisodes = false; selected = anime }
                             }
                             if (api != null && (paging.hasMore || loading || error != null)) {
                                 item(span = { GridItemSpan(maxLineSpan) }) {
@@ -170,6 +186,9 @@ private fun YummyGlass() {
                     }
                     Spacer(Modifier.height(8.dp))
                     GlassDock(dark, query.isNotBlank(), onCatalog = { query = ""; keyboard?.hide() }, onSearch = { searchFocus.requestFocus(); keyboard?.show() }, onSettings = { settingsDialog = true })
+                } else if (showEpisodes) {
+                    EpisodeDirectoryScreen(episodes, episodesLoading, episodesError, dark,
+                        onRetry = { episodesRetry++ }, onBack = { showEpisodes = false })
                 } else {
                     val item = detail ?: current
                     TextButton(onClick = { selected = null; detail = null }) { Text("Назад") }
@@ -195,6 +214,9 @@ private fun YummyGlass() {
                             Text(it, color = scheme.onBackground)
                         }
                         Spacer(Modifier.height(12.dp))
+                        if (api != null) {
+                            Button(onClick = { showEpisodes = true }, modifier = Modifier.fillMaxWidth()) { Text("Серии") }
+                        }
                         Text("Видео пока не подключено.", color = scheme.onBackground.copy(alpha = .75f))
                     }
                 }

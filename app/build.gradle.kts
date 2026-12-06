@@ -13,8 +13,8 @@ android {
         minSdk = 26
         targetSdk = 36
         buildConfigField("String", "YUMMY_APPLICATION_TOKEN", "\"" + applicationToken + "\"")
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 4
+        versionName = "0.4.0"
     }
     buildFeatures { compose = true; buildConfig = true }
 }
@@ -30,4 +30,16 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json-jvm:1.9.0")
     testImplementation("junit:junit:4.13.2")
+}
+
+val verifyReleaseConfiguration by tasks.registering {
+    doLast {
+        check(applicationToken.isNotBlank()) {
+            "Release requires the registered application identifier."
+        }
+    }
+}
+
+tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+    dependsOn(verifyReleaseConfiguration)
 }
