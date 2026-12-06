@@ -1,0 +1,16 @@
+.gradle/
+.idea/
+local.properties
+**/build/
+*.jks
+*.keystore
+*.apk
+
+avds/
+*.log
+.kotlin/
+
+yummy-*.xml
+yummy-*.png
+.env*
+tasks/

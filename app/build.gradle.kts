@@ -1,0 +1,33 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.plugin.compose")
+}
+val applicationToken = providers.environmentVariable("YUMMY_APPLICATION_TOKEN").orElse("").get().trim()
+require(applicationToken.none { it.isISOControl() || it == '"' || it == '\\' }) { "Invalid YummyAnime application token" }
+
+android {
+    namespace = "dev.yummyglass.app"
+    compileSdk = 37
+    defaultConfig {
+        applicationId = "dev.yummyglass.app"
+        minSdk = 26
+        targetSdk = 36
+        buildConfigField("String", "YUMMY_APPLICATION_TOKEN", "\"" + applicationToken + "\"")
+        versionCode = 3
+        versionName = "0.3.0"
+    }
+    buildFeatures { compose = true; buildConfig = true }
+}
+dependencies {
+    implementation("androidx.activity:activity-compose:1.13.0")
+    implementation("androidx.compose.ui:ui:1.12.1")
+    implementation("androidx.compose.foundation:foundation:1.12.1")
+    implementation("androidx.compose.material3:material3:1.4.0")
+    implementation("androidx.compose.material:material-ripple:1.12.1")
+    implementation("androidx.savedstate:savedstate:1.4.0")
+    implementation("androidx.savedstate:savedstate-compose:1.4.0")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.10.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json-jvm:1.9.0")
+    testImplementation("junit:junit:4.13.2")
+}
