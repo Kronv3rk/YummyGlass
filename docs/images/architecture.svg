@@ -1,20 +1,40 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="514" viewBox="0 0 1000 514" role="img" aria-label="Архитектура YummyGlass: каталог, библиотека, расписание, плеер и загрузки">
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="570" viewBox="0 0 1040 570" role="img" aria-label="Архитектура YummyGlass">
 <defs><linearGradient id="bg" x2="1" y2="1"><stop stop-color="#142039"/><stop offset="1" stop-color="#242339"/></linearGradient><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4 0 8Z" fill="#9db4d0"/></marker></defs>
-<rect width="1000" height="514" rx="24" fill="url(#bg)"/>
+<rect width="1040" height="570" rx="24" fill="url(#bg)"/>
 <g font-family="Arial,sans-serif" fill="#edf3fb"><text x="34" y="40" font-size="24" font-weight="700">Как устроен клиент</text>
-<rect x="34" y="62" width="690" height="418" rx="20" fill="#ffffff" fill-opacity=".035" stroke="#52617b"/><text x="54" y="90" font-size="15" fill="#bacbe0">Android</text>
+<rect x="34" y="62" width="734" height="478" rx="20" fill="#ffffff" fill-opacity=".035" stroke="#52617b"/>
+<text x="54" y="90" font-size="15" fill="#bacbe0">Android</text>
 <g stroke="#6b819e" stroke-width="1.2">
-<rect x="54" y="108" width="184" height="76" rx="13" fill="#30425d"/>
-<rect x="284" y="108" width="190" height="76" rx="13" fill="#30425d"/>
-<rect x="520" y="108" width="182" height="76" rx="13" fill="#30425d"/>
-<rect x="284" y="204" width="190" height="76" rx="13" fill="#303f60"/>
-<rect x="520" y="204" width="182" height="76" rx="13" fill="#26354e"/>
-<rect x="284" y="300" width="190" height="76" rx="13" fill="#303f60"/>
-<rect x="520" y="300" width="182" height="76" rx="13" fill="#303f60"/>
-<rect x="284" y="400" width="190" height="62" rx="13" fill="#26354e"/>
-<rect x="520" y="400" width="182" height="62" rx="13" fill="#26354e"/>
-<rect x="766" y="108" width="200" height="76" rx="13" fill="#234c55"/>
-<rect x="766" y="300" width="200" height="76" rx="13" fill="#234c55"/></g>
-<g text-anchor="middle" font-size="17" font-weight="600"><text x="146" y="138">Интерфейс</text><text x="379" y="135">Каталог и расписание</text><text x="611" y="138">Клиент API</text><text x="379" y="234">Мои аниме</text><text x="611" y="234">Локальная библиотека</text><text x="379" y="330">Видеоплеер</text><text x="611" y="330">Загрузки</text><text x="379" y="426">Позиция просмотра</text><text x="611" y="426">Офлайн-кэш</text><text x="866" y="138">YummyAnime API</text><text x="866" y="330">Источник видео</text></g>
-<g text-anchor="middle" font-size="13" fill="#b9cae0"><text x="146" y="160">Compose · Glass</text><text x="379" y="158">Фильтры · серии</text><text x="611" y="160">HTTPS · JSON</text><text x="379" y="256">Статусы · прогресс</text><text x="611" y="256">SharedPreferences</text><text x="379" y="352">Media3 ExoPlayer</text><text x="611" y="352">DownloadManager</text><text x="379" y="447">Локальное состояние</text><text x="611" y="447">SimpleCache · DownloadIndex</text><text x="866" y="160">Каталог и метаданные</text><text x="866" y="352">Открытый тестовый MP4</text></g>
-<g stroke="#9db4d0" stroke-width="2" fill="none" marker-end="url(#arrow)"><path d="M238 146H279"/><path d="M474 146H515"/><path d="M702 146H761"/><path d="M146 184V242H279"/><path d="M474 242H515"/><path d="M146 242V338H279"/><path d="M238 338V388H611V395"/><path d="M474 338H515"/><path d="M702 338H761"/><path d="M379 376V395"/><path d="M611 376V395"/></g></g></svg>
+<rect x="54" y="112" width="168" height="76" rx="13" fill="#30425d"/>
+<rect x="258" y="112" width="216" height="76" rx="13" fill="#30425d"/>
+<rect x="514" y="112" width="230" height="76" rx="13" fill="#30425d"/>
+<rect x="258" y="216" width="216" height="76" rx="13" fill="#303f60"/>
+<rect x="514" y="216" width="230" height="76" rx="13" fill="#26354e"/>
+<rect x="258" y="320" width="216" height="76" rx="13" fill="#303f60"/>
+<rect x="514" y="320" width="230" height="76" rx="13" fill="#26354e"/>
+<rect x="258" y="424" width="216" height="92" rx="13" fill="#303f60"/>
+<rect x="514" y="424" width="230" height="92" rx="13" fill="#26354e"/>
+<rect x="808" y="112" width="204" height="76" rx="13" fill="#234c55"/>
+<rect x="808" y="424" width="204" height="92" rx="13" fill="#234c55"/>
+</g>
+<g text-anchor="middle" font-size="17" font-weight="600">
+<text x="138" y="142">Интерфейс</text><text x="366" y="142">Каталог и расписание</text><text x="629" y="142">Клиент API</text>
+<text x="366" y="246">Аккаунт</text><text x="629" y="246">Хранилище сессии</text>
+<text x="366" y="350">Мои аниме</text><text x="629" y="350">Локальная библиотека</text>
+<text x="366" y="455">Плеер и загрузки</text><text x="629" y="455">Офлайн-кэш</text>
+<text x="910" y="142">YummyAnime API</text><text x="910" y="455">Видеопровайдер</text>
+</g>
+<g text-anchor="middle" font-size="13" fill="#b9cae0">
+<text x="138" y="165">Compose · Glass</text><text x="366" y="165">Поиск · фильтры · серии</text><text x="629" y="165">HTTPS · JSON</text>
+<text x="366" y="269">Вход · согласование</text><text x="629" y="269">Android Keystore · AES-GCM</text>
+<text x="366" y="373">Статусы · прогресс</text><text x="629" y="373">SharedPreferences</text>
+<text x="366" y="478">Media3 · DownloadManager</text><text x="629" y="478">SimpleCache · DownloadIndex</text>
+<text x="910" y="165">Каталог · профиль · списки</text><text x="910" y="478">Внешний плеер</text>
+<text x="366" y="496">Проверенный тестовый MP4</text><text x="910" y="496">Открытие в браузере</text>
+</g>
+<g stroke="#9db4d0" stroke-width="2" fill="none" marker-end="url(#arrow)">
+<path d="M222 150H253"/><path d="M474 150H509"/><path d="M744 150H803"/>
+<path d="M138 188V254H253"/><path d="M474 254H509"/><path d="M366 216V193"/>
+<path d="M138 254V358H253"/><path d="M474 358H509"/><path d="M366 292V315"/>
+<path d="M138 358V470H253"/><path d="M474 470H509"/><path d="M138 470V527H910V521" stroke-dasharray="5 5"/>
+</g></g></svg>

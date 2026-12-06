@@ -72,12 +72,15 @@ private fun YummyGlass() {
         val loadedLibrary = remember(store) { runCatching { store.load() } }
         var library by remember(store) { mutableStateOf(loadedLibrary.getOrDefault(LibraryState())) }
         var libraryError by remember(store) { mutableStateOf(if (loadedLibrary.isFailure) "Не удалось прочитать библиотеку. Данные не перезаписаны." else null) }
-        fun updateLibrary(next: LibraryState) {
-            if (loadedLibrary.isFailure) return
+        fun updateLibrary(next: LibraryState): Boolean {
+            if (loadedLibrary.isFailure) return false
             if (runCatching { store.save(next) }.getOrDefault(false)) {
                 library = next
                 libraryError = null
-            } else libraryError = "Не удалось сохранить библиотеку."
+                return true
+            }
+            libraryError = "Не удалось сохранить библиотеку."
+            return false
         }
         var selected by remember { mutableStateOf<Anime?>(null) }
         var paging by remember(query, filters) { mutableStateOf(CatalogPaging()) }
@@ -168,7 +171,7 @@ private fun YummyGlass() {
                             Text("Каталог", fontSize = 34.sp, fontWeight = FontWeight.SemiBold, color = scheme.onBackground)
                         }
                         TextButton(onClick = { settingsDialog = true }) {
-                            Text("О приложении")
+                            Text("Аккаунт")
                         }
                     }
                     Text(if (api == null) "Демо-каталог" else "YummyAnime", color = scheme.onBackground.copy(alpha = .7f))
@@ -271,19 +274,15 @@ private fun YummyGlass() {
                         if (api != null) {
                             Button(onClick = { showEpisodes = true }, modifier = Modifier.fillMaxWidth()) { Text("Серии") }
                         }
-                        Text("Видео пока не подключено.", color = scheme.onBackground.copy(alpha = .75f))
+                        if (api != null) Text("Доступные серии открываются у видеопровайдера.", color = scheme.onBackground.copy(alpha = .75f))
                     }
                 }
             }
         }
         if (filterDialog) DiscoveryDialog(filters, demo, onApply = { filters = it; filterDialog = false },
             onClose = { filterDialog = false })
-        if (settingsDialog) AlertDialog(
-            onDismissRequest = { settingsDialog = false },
-            title = { Text("YummyGlass") },
-            text = { Text(if (api == null) "Демонстрационная сборка. Каталог YummyAnime ещё не подключён." else "Каталог YummyAnime подключён.") },
-            confirmButton = { TextButton(onClick = { settingsDialog = false }) { Text("Закрыть") } }
-        )
+        if (settingsDialog) AccountDialog(api, library, onImport = ::updateLibrary,
+            onClose = { settingsDialog = false })
     }
 }
 

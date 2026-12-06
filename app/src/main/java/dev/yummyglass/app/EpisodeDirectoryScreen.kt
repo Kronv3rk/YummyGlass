@@ -1,10 +1,14 @@
 package dev.yummyglass.app
 
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -19,9 +23,12 @@ internal fun EpisodeDirectoryScreen(
     onRetry: () -> Unit,
     onBack: () -> Unit
 ) {
+    val context = LocalContext.current
+    var launchError by remember { mutableStateOf(false) }
     TextButton(onClick = onBack) { Text("Назад") }
     Text("Серии", style = MaterialTheme.typography.headlineMedium)
     Spacer(Modifier.height(12.dp))
+    if (launchError) Text("Не удалось открыть источник.", color = MaterialTheme.colorScheme.error)
     when {
         loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             CircularProgressIndicator()
@@ -44,6 +51,17 @@ internal fun EpisodeDirectoryScreen(
                         val label = listOfNotNull(source.dubbing, source.provider).joinToString(" · ")
                         Text(label.ifBlank { "Источник без названия" },
                             style = MaterialTheme.typography.bodyMedium)
+                        val url = source.embedUrl?.let(::safePublicHttpsUrl)
+                        if (url != null) {
+                            TextButton(onClick = {
+                                launchError = false
+                                try {
+                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                                        .addCategory(Intent.CATEGORY_BROWSABLE)
+                                    context.startActivity(intent)
+                                } catch (_: Exception) { launchError = true }
+                            }) { Text("Открыть у источника · " + Uri.parse(url).host.orEmpty()) }
+                        }
                     }
                 }
             }

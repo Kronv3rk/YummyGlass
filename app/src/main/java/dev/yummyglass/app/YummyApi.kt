@@ -87,7 +87,39 @@ class YummyApi(private val token: String) {
         parseSchedule(request("$BASE/anime/schedule"))
     }
 
-    private fun request(url: String): String {
+    internal suspend fun login(email: String, password: String): AccountSession = withContext(Dispatchers.IO) {
+        val access = parseLogin(request("$BASE/profile/login", body = loginBody(email, password)))
+        val profile = parseProfile(request("$BASE/profile", access = access))
+        AccountSession(access, profile, System.currentTimeMillis())
+    }
+
+    internal suspend fun refresh(current: AccountSession): AccountSession = withContext(Dispatchers.IO) {
+        val access = parseRefresh(request("$BASE/profile/token", access = current.token))
+        val profile = parseProfile(request("$BASE/profile", access = access))
+        require(profile.id == current.profile.id)
+        current.copy(token = access, profile = profile, refreshedAt = System.currentTimeMillis())
+    }
+
+    internal suspend fun serverLibrary(session: AccountSession): List<ServerLibraryEntry> = withContext(Dispatchers.IO) {
+        require(session.profile.id > 0)
+        parseServerLibrary(request("$BASE/users/${session.profile.id}/lists", access = session.token))
+    }
+
+    internal suspend fun updateStatus(session: AccountSession, candidate: StatusCandidate) = withContext(Dispatchers.IO) {
+        val id = candidate.local.anime.id
+        require(id.matches(Regex("[1-9][0-9]{0,9}")))
+        val profile = parseProfile(request("$BASE/profile", access = session.token))
+        require(profile.id == session.profile.id)
+        val latest = parseServerLibrary(request("$BASE/users/${profile.id}/lists", access = session.token))
+        if (!statusUnchanged(candidate, latest)) throw StaleStatusException()
+        val status = candidate.local.status
+        check(parseStatusUpdate(request("$BASE/anime/$id/list", access = session.token,
+            body = statusUpdateBody(status), method = "PUT"), status))
+    }
+
+    private fun request(url: String, access: String? = null, body: String? = null, method: String = "POST"): String {
+        val uri = URI.create(url)
+        require(uri.scheme == "https" && uri.host == "api.yani.tv" && uri.userInfo == null && uri.port == -1)
         val connection = URI.create(url).toURL().openConnection() as HttpURLConnection
         try {
             connection.instanceFollowRedirects = false
@@ -96,6 +128,16 @@ class YummyApi(private val token: String) {
             connection.setRequestProperty("X-Application", token)
             connection.setRequestProperty("Lang", "ru")
             connection.setRequestProperty("Accept", "application/json")
+            access?.let { connection.setRequestProperty("Authorization", userAuthorization(it)) }
+            connection.useCaches = false
+            if (body != null) {
+                connection.requestMethod = method
+                connection.doOutput = true
+                connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                val bytes = body.toByteArray(Charsets.UTF_8)
+                connection.setFixedLengthStreamingMode(bytes.size)
+                connection.outputStream.use { it.write(bytes) }
+            }
             val status = connection.responseCode
             if (status !in 200..299) throw ApiFailure(status)
             return connection.inputStream.use { input ->
