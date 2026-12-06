@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -62,14 +63,29 @@ private fun YummyGlass() {
         val searchFocus = remember { FocusRequester() }
         val keyboard = LocalSoftwareKeyboardController.current
         var settingsDialog by remember { mutableStateOf(false) }
-        var showDownloads by rememberSaveable { mutableStateOf(false) }
+        var section by rememberSaveable { mutableStateOf("catalog") }
+        var filters by remember { mutableStateOf(DiscoveryFilter()) }
+        var filterDialog by remember { mutableStateOf(false) }
+        val context = LocalContext.current
+        val demo = BuildConfig.YUMMY_APPLICATION_TOKEN.isBlank()
+        val store = remember(context, demo) { LibraryStore(context, demo) }
+        val loadedLibrary = remember(store) { runCatching { store.load() } }
+        var library by remember(store) { mutableStateOf(loadedLibrary.getOrDefault(LibraryState())) }
+        var libraryError by remember(store) { mutableStateOf(if (loadedLibrary.isFailure) "Не удалось прочитать библиотеку. Данные не перезаписаны." else null) }
+        fun updateLibrary(next: LibraryState) {
+            if (loadedLibrary.isFailure) return
+            if (runCatching { store.save(next) }.getOrDefault(false)) {
+                library = next
+                libraryError = null
+            } else libraryError = "Не удалось сохранить библиотеку."
+        }
         var selected by remember { mutableStateOf<Anime?>(null) }
-        var paging by remember(query) { mutableStateOf(CatalogPaging()) }
-        var requestedOffset by remember(query) { mutableIntStateOf(0) }
+        var paging by remember(query, filters) { mutableStateOf(CatalogPaging()) }
+        var requestedOffset by remember(query, filters) { mutableIntStateOf(0) }
         var detail by remember { mutableStateOf<Anime?>(null) }
-        var loading by remember(query) { mutableStateOf(false) }
+        var loading by remember(query, filters) { mutableStateOf(false) }
         var detailLoading by remember { mutableStateOf(false) }
-        var error by remember(query) { mutableStateOf<String?>(null) }
+        var error by remember(query, filters) { mutableStateOf<String?>(null) }
         var detailError by remember { mutableStateOf<String?>(null) }
         var retry by remember { mutableIntStateOf(0) }
         var detailRetry by remember { mutableIntStateOf(0) }
@@ -79,14 +95,14 @@ private fun YummyGlass() {
         var episodesError by remember(selected?.id) { mutableStateOf<String?>(null) }
         var episodesRetry by remember { mutableIntStateOf(0) }
         val api = remember { BuildConfig.YUMMY_APPLICATION_TOKEN.takeIf { it.isNotBlank() }?.let(::YummyApi) }
-        LaunchedEffect(api, query, retry, requestedOffset) {
+        LaunchedEffect(api, query, filters, retry, requestedOffset) {
             if (requestedOffset == 0) paging = CatalogPaging()
             error = null
             loading = api != null
             if (api != null) {
                 try {
                     if (query.isNotBlank()) delay(350)
-                    paging = paging.append(api.catalog(query, requestedOffset))
+                    paging = paging.append(api.catalog(query, requestedOffset, filters))
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) { error = errorMessage(e) }
                 finally { loading = false }
@@ -115,16 +131,35 @@ private fun YummyGlass() {
                 finally { episodesLoading = false }
             }
         }
-        val results = if (api == null) searchCatalog(sampleCatalog, query) else paging.items
+        fun openAnime(anime: Anime) {
+            detail = null
+            showEpisodes = false
+            selected = anime
+            updateLibrary(library.opened(anime))
+        }
+        val results = if (api == null) filterDemo(searchCatalog(sampleCatalog, query), filters) else paging.items
         val background = if (dark) listOf(Color(0xFF101A30), Color(0xFF291F42), Color(0xFF0A1421))
             else listOf(Color(0xFFE5EFFF), Color(0xFFF4E7FA), Color(0xFFE7F4F7))
-        BackHandler(enabled = selected != null || showDownloads) { if (showDownloads) showDownloads = false else if (showEpisodes) showEpisodes = false else { selected = null; detail = null } }
+        BackHandler(enabled = selected != null || section != "catalog") {
+            if (showEpisodes) showEpisodes = false
+            else if (selected != null) { selected = null; detail = null }
+            else section = "catalog"
+        }
         Box(Modifier.fillMaxSize().background(Brush.linearGradient(background)).safeDrawingPadding()) {
             Column(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 12.dp)) {
                 val current = selected
-                if (showDownloads) {
+                if (current == null && section == "downloads") {
                     CompositionLocalProvider(LocalContentColor provides scheme.onBackground) {
-                        DownloadsScreen(dark, onBack = { showDownloads = false })
+                        DownloadsScreen(dark, onBack = { section = "catalog" })
+                    }
+                } else if (current == null && section == "library") {
+                    CompositionLocalProvider(LocalContentColor provides scheme.onBackground) {
+                        libraryError?.let { Text(it, color = scheme.error) }
+                        LibraryScreen(library, dark, onOpen = ::openAnime, onBack = { section = "catalog" })
+                    }
+                } else if (current == null && section == "schedule") {
+                    CompositionLocalProvider(LocalContentColor provides scheme.onBackground) {
+                        ScheduleScreen(api, dark, onOpen = ::openAnime, onBack = { section = "catalog" })
                     }
                 } else if (current == null) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -149,6 +184,11 @@ private fun YummyGlass() {
                         )
                     )
                     Spacer(Modifier.height(16.dp))
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (filters == DiscoveryFilter()) "Все аниме" else "Фильтры применены",
+                            color = scheme.onBackground, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { keyboard?.hide(); filterDialog = true }) { Text("Фильтры") }
+                    }
                     if (loading && results.isEmpty()) {
                         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator()
@@ -167,7 +207,7 @@ private fun YummyGlass() {
                             contentPadding = PaddingValues(bottom = 16.dp)
                         ) {
                             items(results, key = { it.id }) { anime ->
-                                AnimeCard(anime, dark) { detail = null; showEpisodes = false; selected = anime }
+                                AnimeCard(anime, dark) { openAnime(anime) }
                             }
                             if (api != null && (paging.hasMore || loading || error != null)) {
                                 item(span = { GridItemSpan(maxLineSpan) }) {
@@ -190,7 +230,7 @@ private fun YummyGlass() {
                         }
                     }
                     Spacer(Modifier.height(8.dp))
-                    GlassDock(dark, query.isNotBlank(), onCatalog = { query = ""; keyboard?.hide() }, onSearch = { searchFocus.requestFocus(); keyboard?.show() }, onDownloads = { keyboard?.hide(); showDownloads = true }, onSettings = { settingsDialog = true })
+                    GlassDock(dark, query.isNotBlank(), onCatalog = { query = ""; keyboard?.hide() }, onSearch = { searchFocus.requestFocus(); keyboard?.show() }, onDownloads = { keyboard?.hide(); section = "downloads" }, onLibrary = { keyboard?.hide(); section = "library" }, onSchedule = { keyboard?.hide(); section = "schedule" })
                 } else if (showEpisodes) {
                     CompositionLocalProvider(LocalContentColor provides scheme.onBackground) {
                         EpisodeDirectoryScreen(episodes, episodesLoading, episodesError, dark,
@@ -221,6 +261,13 @@ private fun YummyGlass() {
                             Text(it, color = scheme.onBackground)
                         }
                         Spacer(Modifier.height(12.dp))
+                        CompositionLocalProvider(LocalContentColor provides scheme.onBackground) {
+                            libraryError?.let { Text(it, color = scheme.error) }
+                            LibraryControls(item, library.entries.firstOrNull { it.anime.id == item.id },
+                                onStatus = { updateLibrary(library.save(item, it)) },
+                                onProgress = { updateLibrary(library.progress(item.id, it)) },
+                                onRemove = { updateLibrary(library.remove(item.id)) })
+                        }
                         if (api != null) {
                             Button(onClick = { showEpisodes = true }, modifier = Modifier.fillMaxWidth()) { Text("Серии") }
                         }
@@ -229,6 +276,8 @@ private fun YummyGlass() {
                 }
             }
         }
+        if (filterDialog) DiscoveryDialog(filters, demo, onApply = { filters = it; filterDialog = false },
+            onClose = { filterDialog = false })
         if (settingsDialog) AlertDialog(
             onDismissRequest = { settingsDialog = false },
             title = { Text("YummyGlass") },

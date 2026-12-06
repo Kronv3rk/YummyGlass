@@ -23,7 +23,7 @@ private fun JsonObject.string(key: String): String? =
 private fun JsonObject.number(key: String): Int? =
     (get(key) as? JsonPrimitive)?.intOrNull?.takeIf { it >= 0 }
 
-private fun mapAnime(item: JsonObject): Anime {
+internal fun mapAnime(item: JsonObject): Anime {
     val id = item.number("anime_id")?.takeIf { it > 0 }
         ?: throw IllegalArgumentException("Invalid anime_id")
     val title = item.string("title") ?: throw IllegalArgumentException("Missing title")
@@ -69,8 +69,8 @@ class ApiFailure(val status: Int) : Exception("HTTP $status")
 class YummyApi(private val token: String) {
     init { require(token.isNotBlank() && token.none { it.isISOControl() }) }
 
-    internal suspend fun catalog(query: String, offset: Int = 0): CatalogPage = withContext(Dispatchers.IO) {
-        parseCatalogPage(request(catalogUrl(query, offset)))
+    internal suspend fun catalog(query: String, offset: Int = 0, filter: DiscoveryFilter = DiscoveryFilter()): CatalogPage = withContext(Dispatchers.IO) {
+        parseCatalogPage(request(discoveryUrl(query, offset, filter)))
     }
 
     suspend fun detail(id: String): Anime = withContext(Dispatchers.IO) {
@@ -81,6 +81,10 @@ class YummyApi(private val token: String) {
     internal suspend fun episodes(id: String): List<Episode> = withContext(Dispatchers.IO) {
         require(id.matches(Regex("[1-9][0-9]{0,9}")))
         parseEpisodeDirectory(request("$BASE/anime/$id/videos"))
+    }
+
+    internal suspend fun schedule(): List<ScheduleItem> = withContext(Dispatchers.IO) {
+        parseSchedule(request("$BASE/anime/schedule"))
     }
 
     private fun request(url: String): String {
