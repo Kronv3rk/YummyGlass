@@ -3,7 +3,7 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
-    <application android:usesCleartextTraffic="false" android:label="YummyGlass" android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false">
+    <application android:usesCleartextTraffic="false" android:label="YummyGlass" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false">
         <service android:name=".YummyDownloadService" android:exported="false" android:foregroundServiceType="dataSync"/>
         <activity android:name=".PlayerActivity" android:exported="false"/>
         <activity android:name=".MainActivity" android:exported="true">

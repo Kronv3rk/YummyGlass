@@ -71,9 +71,46 @@ internal fun decodeLibrary(raw: String): LibraryState {
     }.distinctBy { it.anime.id }, recent.map { it.jsonObject.asAnime() }.distinctBy { it.id }.take(50))
 }
 
-internal class LibraryStore(context: Context, demo: Boolean) {
-    private val preferences = context.applicationContext.getSharedPreferences(
-        if (demo) "library_demo" else "library_live", Context.MODE_PRIVATE)
-    fun load(): LibraryState = preferences.getString("library", null)?.let(::decodeLibrary) ?: LibraryState()
-    fun save(state: LibraryState): Boolean = preferences.edit().putString("library", encodeLibrary(state)).commit()
+internal class LibraryStore(context: Context, demo: Boolean, namespace: String = if (demo) "library_demo" else "library_live") {
+    private val app = context.applicationContext
+    private val legacy = app.getSharedPreferences(namespace, Context.MODE_PRIVATE)
+    private val file = android.util.AtomicFile(java.io.File(app.noBackupFilesDir, "$namespace.json"))
+    private var ready = false
+
+    @Synchronized
+    fun load(): LibraryState {
+        val bytes = try { file.readFully() } catch (_: java.io.FileNotFoundException) {
+            if (file.baseFile.exists() || java.io.File(file.baseFile.path + ".bak").exists()) throw java.io.IOException("Library unavailable")
+            null
+        }
+        val state = if (bytes != null) {
+            decodeLibrary(String(bytes, Charsets.UTF_8))
+        } else {
+            val raw = legacy.getString("library", null)
+            val migrated = raw?.let(::decodeLibrary) ?: LibraryState()
+            if (raw != null) write(migrated)
+            migrated
+        }
+        ready = true
+        return state
+    }
+
+    private fun write(state: LibraryState) {
+        val bytes = encodeLibrary(state).toByteArray(Charsets.UTF_8)
+        val output = file.startWrite()
+        try {
+            output.write(bytes)
+            file.finishWrite(output)
+        } catch (e: Exception) {
+            file.failWrite(output)
+            throw e
+        }
+    }
+
+    @Synchronized
+    fun save(state: LibraryState): Boolean = try {
+        if (!ready) load()
+        write(state)
+        true
+    } catch (_: Exception) { false }
 }

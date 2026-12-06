@@ -2,6 +2,8 @@ package dev.yummyglass.app
 
 import android.graphics.RuntimeShader
 import android.os.Build
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -15,6 +17,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ShaderBrush
@@ -28,7 +34,7 @@ internal fun Modifier.glass(dark: Boolean, radius: Int): Modifier {
     val tones = if (dark) listOf(Color(0xFF7583AA).copy(alpha = .21f), Color(0xFF141B2D).copy(alpha = .69f))
         else listOf(Color.White.copy(alpha = .91f), Color(0xFFDAE4F6).copy(alpha = .60f))
     return clip(shape).background(Brush.verticalGradient(tones)).drawWithCache {
-        val shader = if (Build.VERSION.SDK_INT >= 33) runCatching {
+        val shader: android.graphics.Shader? = if (Build.VERSION.SDK_INT >= 33) runCatching {
             RuntimeShader("""
                 uniform float2 bounds;
                 uniform float dark;
@@ -54,22 +60,82 @@ internal fun Modifier.glass(dark: Boolean, radius: Int): Modifier {
 }
 
 @Composable
-internal fun GlassDock(dark: Boolean, searching: Boolean, onCatalog: () -> Unit,
-                       onSearch: () -> Unit, onDownloads: () -> Unit, onLibrary: () -> Unit, onSchedule: () -> Unit) {
+internal fun GlassNavigation(dark: Boolean, active: AppSection, sidebar: Boolean,
+                             modifier: Modifier = Modifier, onNavigate: (AppSection) -> Unit) {
     val color = MaterialTheme.colorScheme.onBackground
-    Row(Modifier.fillMaxWidth().glass(dark, 30).padding(5.dp),
-        horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-        val items = listOf(Triple("Каталог", !searching, onCatalog),
-            Triple("Поиск", searching, onSearch), Triple("Расписание", false, onSchedule), Triple("Мои аниме", false, onLibrary), Triple("Загрузки", false, onDownloads))
-        for ((label, selected, action) in items) {
-            Column(Modifier.weight(1f).clip(RoundedCornerShape(24.dp))
-                .background(if (selected) Color.White.copy(alpha = if (dark) .15f else .70f) else Color.Transparent)
-                .clickable(role = Role.Button, onClick = action).heightIn(min = 52.dp).padding(vertical = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center) {
-                Text(when(label) { "Каталог" -> "▦"; "Поиск" -> "⌕"; "Загрузки" -> "↓"; "Расписание" -> "▤"; else -> "♡" },
-                    fontSize = 21.sp, color = color, lineHeight = 24.sp)
-                Text(label, fontSize = 10.sp, color = color, fontWeight = if(selected) FontWeight.SemiBold else FontWeight.Normal)
+    val entries = AppSection.entries
+    if (sidebar) {
+        Column(modifier.glass(dark, 26).padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("YummyGlass", color = color, fontWeight = FontWeight.SemiBold,
+                fontSize = 19.sp, modifier = Modifier.padding(12.dp))
+            entries.forEach { section ->
+                val selected = section == active
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp))
+                    .background(if (selected) MaterialTheme.colorScheme.primary.copy(alpha = .16f) else Color.Transparent)
+                    .selectable(selected, role = Role.Tab, onClick = { onNavigate(section) })
+                    .heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    NavGlyph(section, color)
+                    Text(section.label, color = color, fontSize = 14.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+                }
+            }
+        }
+    } else {
+        Row(modifier.glass(dark, 30).padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            entries.forEach { section ->
+                val selected = section == active
+                Column(Modifier.weight(1f).clip(RoundedCornerShape(24.dp))
+                    .background(if (selected) MaterialTheme.colorScheme.primary.copy(alpha = .15f) else Color.Transparent)
+                    .selectable(selected, role = Role.Tab, onClick = { onNavigate(section) })
+                    .heightIn(min = 56.dp).padding(vertical = 7.dp, horizontal = 1.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center) {
+                    NavGlyph(section, color)
+                    Spacer(Modifier.height(3.dp))
+                    Text(section.label, color = color, fontSize = 10.sp, maxLines = 2,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NavGlyph(section: AppSection, color: Color) {
+    Canvas(Modifier.size(22.dp)) {
+        val u = size.width / 24f
+        val stroke = 1.65f * u
+        fun p(x: Float, y: Float) = Offset(x * u, y * u)
+        fun line(x: Float, y: Float, x2: Float, y2: Float) =
+            drawLine(color, p(x,y), p(x2,y2), stroke, cap = StrokeCap.Round)
+        fun box(x: Float, y: Float, w: Float, h: Float, radius: Float = 2f) =
+            drawRoundRect(color, p(x,y), Size(w*u,h*u), CornerRadius(radius*u), style = Stroke(stroke))
+        when(section) {
+            AppSection.CATALOG -> {
+                box(3f,3f,7f,7f); box(14f,3f,7f,7f)
+                box(3f,14f,7f,7f); box(14f,14f,7f,7f)
+            }
+            AppSection.SEARCH -> {
+                drawCircle(color, 6.5f*u, p(10f,10f), style = Stroke(stroke))
+                line(15f,15f,21f,21f)
+            }
+            AppSection.SCHEDULE -> {
+                box(3f,5f,18f,16f,3f); line(3f,10f,21f,10f)
+                line(8f,3f,8f,7f); line(16f,3f,16f,7f)
+                line(8f,15f,10f,15f); line(14f,15f,16f,15f)
+            }
+            AppSection.LIBRARY -> {
+                box(4f,3f,5f,18f,1f); box(12f,3f,5f,18f,1f)
+                line(5.5f,7f,7.5f,7f); line(13.5f,7f,15.5f,7f)
+                line(20f,5f,22f,20f)
+            }
+            AppSection.DOWNLOADS -> {
+                line(12f,3f,12f,15f); line(7f,10f,12f,15f); line(17f,10f,12f,15f)
+                line(4f,17f,4f,21f); line(4f,21f,20f,21f); line(20f,17f,20f,21f)
             }
         }
     }

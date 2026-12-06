@@ -25,9 +25,9 @@
 <text x="910" y="142">YummyAnime API</text><text x="910" y="455">Видеопровайдер</text>
 </g>
 <g text-anchor="middle" font-size="13" fill="#b9cae0">
-<text x="138" y="165">Compose · Glass</text><text x="366" y="165">Поиск · фильтры · серии</text><text x="629" y="165">HTTPS · JSON</text>
+<text x="138" y="165">Compose · Glass · Layout</text><text x="366" y="165">Поиск · фильтры · серии</text><text x="629" y="165">HTTPS · JSON</text>
 <text x="366" y="269">Вход · согласование</text><text x="629" y="269">Android Keystore · AES-GCM</text>
-<text x="366" y="373">Статусы · прогресс</text><text x="629" y="373">SharedPreferences</text>
+<text x="366" y="373">Статусы · прогресс</text><text x="629" y="373">AtomicFile · JSON</text>
 <text x="366" y="478">Media3 · DownloadManager</text><text x="629" y="478">SimpleCache · DownloadIndex</text>
 <text x="910" y="165">Каталог · профиль · списки</text><text x="910" y="478">Внешний плеер</text>
 <text x="366" y="496">Проверенный тестовый MP4</text><text x="910" y="496">Открытие в браузере</text>

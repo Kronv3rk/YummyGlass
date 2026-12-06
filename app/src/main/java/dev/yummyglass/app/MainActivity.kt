@@ -46,13 +46,14 @@ class MainActivity : ComponentActivity() {
 
 private fun errorMessage(e: Exception): String = when {
     e is ApiFailure && e.status in listOf(401, 403) -> "Каталог временно недоступен."
-    e is ApiFailure && e.status == 429 -> "Слишком много запросов. Повторите позже."
+    e is ApiFailure && e.status in listOf(420, 429) -> "Слишком много запросов. Повторите позже."
     e is ApiFailure -> "Сервис недоступен (HTTP ${e.status})."
     e is java.io.IOException -> "Не удалось подключиться к сервису."
     else -> "Не удалось прочитать ответ сервиса."
 }
 
 @Composable
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 private fun YummyGlass() {
     val dark = isSystemInDarkTheme()
     val scheme = if (dark) darkColorScheme(
@@ -64,6 +65,7 @@ private fun YummyGlass() {
         val keyboard = LocalSoftwareKeyboardController.current
         var settingsDialog by remember { mutableStateOf(false) }
         var section by rememberSaveable { mutableStateOf("catalog") }
+        var focusSearch by remember { mutableStateOf(false) }
         var filters by remember { mutableStateOf(DiscoveryFilter()) }
         var filterDialog by remember { mutableStateOf(false) }
         val context = LocalContext.current
@@ -140,29 +142,41 @@ private fun YummyGlass() {
             selected = anime
             updateLibrary(library.opened(anime))
         }
+        fun navigate(target: AppSection) {
+            selected = null; detail = null; showEpisodes = false
+            keyboard?.hide()
+            section = target.route
+            if (target == AppSection.CATALOG) { query = ""; focusSearch = false }
+            else focusSearch = target == AppSection.SEARCH
+        }
         val results = if (api == null) filterDemo(searchCatalog(sampleCatalog, query), filters) else paging.items
         val background = if (dark) listOf(Color(0xFF101A30), Color(0xFF291F42), Color(0xFF0A1421))
             else listOf(Color(0xFFE5EFFF), Color(0xFFF4E7FA), Color(0xFFE7F4F7))
         BackHandler(enabled = selected != null || section != "catalog") {
             if (showEpisodes) showEpisodes = false
             else if (selected != null) { selected = null; detail = null }
-            else section = "catalog"
+            else navigate(AppSection.CATALOG)
         }
-        Box(Modifier.fillMaxSize().background(Brush.linearGradient(background)).safeDrawingPadding()) {
-            Column(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 12.dp)) {
+        BoxWithConstraints(Modifier.fillMaxSize().background(Brush.linearGradient(background)).safeDrawingPadding()) {
+            val layout = layoutPolicy(maxWidth.value.toInt())
+            Row(Modifier.fillMaxSize().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                if (layout.sidebar) GlassNavigation(dark, AppSection.fromRoute(section), true,
+                    modifier = Modifier.width(196.dp).fillMaxHeight(), onNavigate = ::navigate)
+                Column(Modifier.weight(1f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.weight(1f).widthIn(max = 1120.dp).fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp)) {
                 val current = selected
                 if (current == null && section == "downloads") {
                     CompositionLocalProvider(LocalContentColor provides scheme.onBackground) {
-                        DownloadsScreen(dark, onBack = { section = "catalog" })
+                        DownloadsScreen(dark, onBack = { navigate(AppSection.CATALOG) })
                     }
                 } else if (current == null && section == "library") {
                     CompositionLocalProvider(LocalContentColor provides scheme.onBackground) {
                         libraryError?.let { Text(it, color = scheme.error) }
-                        LibraryScreen(library, dark, onOpen = ::openAnime, onBack = { section = "catalog" })
+                        LibraryScreen(library, dark, onOpen = ::openAnime, onBack = { navigate(AppSection.CATALOG) })
                     }
                 } else if (current == null && section == "schedule") {
                     CompositionLocalProvider(LocalContentColor provides scheme.onBackground) {
-                        ScheduleScreen(api, dark, onOpen = ::openAnime, onBack = { section = "catalog" })
+                        ScheduleScreen(api, dark, onOpen = ::openAnime, onBack = { navigate(AppSection.CATALOG) })
                     }
                 } else if (current == null) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -175,9 +189,10 @@ private fun YummyGlass() {
                         }
                     }
                     Text(if (api == null) "Демо-каталог" else "YummyAnime", color = scheme.onBackground.copy(alpha = .7f))
-                    Spacer(Modifier.height(18.dp))
+                    Spacer(Modifier.height(12.dp))
+                    LaunchedEffect(focusSearch) { if (focusSearch) { searchFocus.requestFocus(); keyboard?.show(); focusSearch = false } }
                     OutlinedTextField(
-                        value = query, onValueChange = { query = it },
+                        value = query, onValueChange = { query = it; section = if (it.isBlank()) "catalog" else "search" },
                         modifier = Modifier.fillMaxWidth().glass(dark, 24).focusRequester(searchFocus),
                         placeholder = { Text(if (api == null) "Название или жанр" else "Поиск аниме") },
                         singleLine = true,
@@ -204,7 +219,7 @@ private fun YummyGlass() {
                         }
                     } else {
                         LazyVerticalGrid(
-                            columns = GridCells.Adaptive(124.dp), modifier = Modifier.weight(1f),
+                            columns = GridCells.Adaptive(layout.posterWidth.dp), modifier = Modifier.weight(1f),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                             contentPadding = PaddingValues(bottom = 16.dp)
@@ -232,8 +247,6 @@ private fun YummyGlass() {
                             }
                         }
                     }
-                    Spacer(Modifier.height(8.dp))
-                    GlassDock(dark, query.isNotBlank(), onCatalog = { query = ""; keyboard?.hide() }, onSearch = { searchFocus.requestFocus(); keyboard?.show() }, onDownloads = { keyboard?.hide(); section = "downloads" }, onLibrary = { keyboard?.hide(); section = "library" }, onSchedule = { keyboard?.hide(); section = "schedule" })
                 } else if (showEpisodes) {
                     CompositionLocalProvider(LocalContentColor provides scheme.onBackground) {
                         EpisodeDirectoryScreen(episodes, episodesLoading, episodesError, dark,
@@ -243,7 +256,9 @@ private fun YummyGlass() {
                     val item = detail ?: current
                     TextButton(onClick = { selected = null; detail = null }) { Text("Назад") }
                     Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                        Poster(item, Modifier.fillMaxWidth().height(220.dp))
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            Poster(item, Modifier.widthIn(max = if (layout.sidebar) 320.dp else 240.dp).fillMaxWidth().aspectRatio(.70f))
+                        }
                         Spacer(Modifier.height(24.dp))
                         Text(item.title, fontSize = 32.sp, fontWeight = FontWeight.SemiBold, color = scheme.onBackground)
                         Spacer(Modifier.height(12.dp))
@@ -275,6 +290,13 @@ private fun YummyGlass() {
                             Button(onClick = { showEpisodes = true }, modifier = Modifier.fillMaxWidth()) { Text("Серии") }
                         }
                         if (api != null) Text("Доступные серии открываются у видеопровайдера.", color = scheme.onBackground.copy(alpha = .75f))
+                    }
+                }
+            }
+                    if (!layout.sidebar && selected == null) {
+                        Spacer(Modifier.height(8.dp))
+                        GlassNavigation(dark, AppSection.fromRoute(section), false,
+                            modifier = Modifier.widthIn(max = 580.dp).fillMaxWidth(), onNavigate = ::navigate)
                     }
                 }
             }
