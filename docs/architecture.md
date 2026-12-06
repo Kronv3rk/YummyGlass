@@ -10,6 +10,9 @@ Android-приложение на Kotlin и Jetpack Compose. YummyAnime пред
 - Discovery — фильтры каталога и расписание.
 - Library и LibraryScreen — локальные списки, ручной прогресс, недавние карточки и атомарное файловое хранилище.
 - YummyApi — запросы к официальному API и преобразование JSON.
+- ResponseCache — ограниченный дисковый кэш публичных ответов.
+- Recommendations — подбор по локальным жанровым предпочтениям.
+- EpisodeReminders — одноразовые уведомления о датах из расписания.
 - Account, AccountScreen, StatusSync — вход и согласование списков.
 - SessionVault — зашифрованное хранение сессии с Android Keystore.
 - EpisodeDirectory — модель серий и доступных вариантов озвучки.
