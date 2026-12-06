@@ -4,6 +4,12 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PosterUrlTest {
+    @Test fun protocolRelativeCdnPosterUsesHttps() {
+        assertEquals("https://static.yani.tv/posters/full/1636669570.jpg", safePosterUrl("//static.yani.tv/posters/full/1636669570.jpg"))
+    }
+    @Test fun protocolRelativeLocalAddressIsRejected() {
+        assertNull(safePosterUrl("//127.0.0.1/poster.jpg"))
+    }
     @Test fun httpsPosterIsAccepted() {
         assertEquals("https://cdn.example.org/poster.webp", safePosterUrl("https://cdn.example.org/poster.webp"))
     }

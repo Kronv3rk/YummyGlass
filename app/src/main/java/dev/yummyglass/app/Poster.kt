@@ -27,7 +27,7 @@ import java.net.InetAddress
 import java.net.URI
 
 internal fun safePosterUrl(raw: String?): String? {
-    val uri = raw?.let { runCatching { URI(it) }.getOrNull() } ?: return null
+    val uri = raw?.let { runCatching { URI(if (it.startsWith("//")) "https:$it" else it) }.getOrNull() } ?: return null
     val host = uri.host?.lowercase() ?: return null
     if (uri.scheme != "https" || uri.userInfo != null || uri.port !in listOf(-1, 443)) return null
     if (!host.contains('.') || host.endsWith(".local") || host.endsWith(".localhost") ||
