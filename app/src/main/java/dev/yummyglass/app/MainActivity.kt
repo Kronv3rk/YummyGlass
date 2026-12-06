@@ -11,6 +11,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
@@ -62,28 +63,30 @@ private fun YummyGlass() {
         val keyboard = LocalSoftwareKeyboardController.current
         var settingsDialog by remember { mutableStateOf(false) }
         var selected by remember { mutableStateOf<Anime?>(null) }
-        var remoteItems by remember { mutableStateOf<List<Anime>>(emptyList()) }
+        var paging by remember(query) { mutableStateOf(CatalogPaging()) }
+        var requestedOffset by remember(query) { mutableIntStateOf(0) }
         var detail by remember { mutableStateOf<Anime?>(null) }
-        var loading by remember { mutableStateOf(false) }
+        var loading by remember(query) { mutableStateOf(false) }
         var detailLoading by remember { mutableStateOf(false) }
-        var error by remember { mutableStateOf<String?>(null) }
+        var error by remember(query) { mutableStateOf<String?>(null) }
         var detailError by remember { mutableStateOf<String?>(null) }
         var retry by remember { mutableIntStateOf(0) }
+        var detailRetry by remember { mutableIntStateOf(0) }
         val api = remember { BuildConfig.YUMMY_APPLICATION_TOKEN.takeIf { it.isNotBlank() }?.let(::YummyApi) }
-        LaunchedEffect(api, query, retry) {
-            remoteItems = emptyList()
+        LaunchedEffect(api, query, retry, requestedOffset) {
+            if (requestedOffset == 0) paging = CatalogPaging()
             error = null
             loading = api != null
             if (api != null) {
                 try {
                     if (query.isNotBlank()) delay(350)
-                    remoteItems = api.catalog(query)
+                    paging = paging.append(api.catalog(query, requestedOffset))
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) { error = errorMessage(e) }
                 finally { loading = false }
             }
         }
-        LaunchedEffect(api, selected?.id, retry) {
+        LaunchedEffect(api, selected?.id, detailRetry) {
             detail = null
             detailError = null
             val item = selected
@@ -95,7 +98,7 @@ private fun YummyGlass() {
                 finally { detailLoading = false }
             }
         }
-        val results = if (api == null) searchCatalog(sampleCatalog, query) else remoteItems
+        val results = if (api == null) searchCatalog(sampleCatalog, query) else paging.items
         val background = if (dark) listOf(Color(0xFF101A30), Color(0xFF291F42), Color(0xFF0A1421))
             else listOf(Color(0xFFE5EFFF), Color(0xFFF4E7FA), Color(0xFFE7F4F7))
         BackHandler(enabled = selected != null) { selected = null; detail = null }
@@ -125,11 +128,11 @@ private fun YummyGlass() {
                         )
                     )
                     Spacer(Modifier.height(16.dp))
-                    if (loading) {
+                    if (loading && results.isEmpty()) {
                         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator()
                         }
-                    } else if (error != null || results.isEmpty()) {
+                    } else if (results.isEmpty()) {
                         Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.Center,
                             horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(error ?: "Ничего не найдено", color = scheme.onBackground)
@@ -144,6 +147,24 @@ private fun YummyGlass() {
                         ) {
                             items(results, key = { it.id }) { anime ->
                                 AnimeCard(anime, dark) { detail = null; selected = anime }
+                            }
+                            if (api != null && (paging.hasMore || loading || error != null)) {
+                                item(span = { GridItemSpan(maxLineSpan) }) {
+                                    Column(Modifier.fillMaxWidth().padding(8.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally) {
+                                        when {
+                                            loading -> CircularProgressIndicator()
+                                            error != null -> {
+                                                Text(error ?: "", color = scheme.onBackground)
+                                                TextButton(onClick = { retry++ }) { Text("Повторить") }
+                                            }
+                                            paging.hasMore -> TextButton(onClick = {
+                                                loading = true
+                                                requestedOffset = paging.nextOffset
+                                            }) { Text("Показать ещё") }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -166,7 +187,7 @@ private fun YummyGlass() {
                             if (detailLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
                             detailError?.let {
                                 Text(it, color = scheme.onBackground)
-                                TextButton(onClick = { retry++ }) { Text("Повторить") }
+                                TextButton(onClick = { detailRetry++ }) { Text("Повторить") }
                             }
                         }
                         item.description?.let {

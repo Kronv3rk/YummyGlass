@@ -10,10 +10,11 @@ import kotlinx.serialization.json.*
 private const val BASE = "https://api.yani.tv"
 private const val MAX_RESPONSE = 4 * 1024 * 1024
 
-internal fun catalogUrl(query: String): String {
+internal fun catalogUrl(query: String, offset: Int = 0): String {
+    require(offset >= 0)
     val q = query.trim()
-    return if (q.isEmpty()) "$BASE/anime?limit=30&offset=0"
-    else "$BASE/search?q=${URLEncoder.encode(q, "UTF-8")}&limit=30&offset=0"
+    return if (q.isEmpty()) "$BASE/anime?limit=$CATALOG_PAGE_SIZE&offset=$offset"
+    else "$BASE/search?q=${URLEncoder.encode(q, "UTF-8")}&limit=$CATALOG_PAGE_SIZE&offset=$offset"
 }
 
 private fun JsonObject.string(key: String): String? =
@@ -44,13 +45,16 @@ private fun mapAnime(item: JsonObject): Anime {
     )
 }
 
-internal fun parseCatalog(json: String): List<Anime> {
+internal fun parseCatalog(json: String): List<Anime> = parseCatalogPage(json).items
+
+internal fun parseCatalogPage(json: String): CatalogPage {
     val root = Json.parseToJsonElement(json) as? JsonObject
     val entries = root?.get("response") as? JsonArray
         ?: throw IllegalArgumentException("Missing catalog response")
-    return entries.map {
+    val items = entries.map {
         mapAnime(it as? JsonObject ?: throw IllegalArgumentException("Invalid catalog item"))
     }.distinctBy { it.id }
+    return CatalogPage(items, entries.size)
 }
 
 internal fun parseDetail(json: String): Anime {
@@ -65,8 +69,8 @@ class ApiFailure(val status: Int) : Exception("HTTP $status")
 class YummyApi(private val token: String) {
     init { require(token.isNotBlank() && token.none { it.isISOControl() }) }
 
-    suspend fun catalog(query: String): List<Anime> = withContext(Dispatchers.IO) {
-        parseCatalog(request(catalogUrl(query)))
+    internal suspend fun catalog(query: String, offset: Int = 0): CatalogPage = withContext(Dispatchers.IO) {
+        parseCatalogPage(request(catalogUrl(query, offset)))
     }
 
     suspend fun detail(id: String): Anime = withContext(Dispatchers.IO) {
