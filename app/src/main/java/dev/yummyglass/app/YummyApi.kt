@@ -66,16 +66,25 @@ internal fun parseDetail(json: String): Anime {
 
 class ApiFailure(val status: Int) : Exception("HTTP $status")
 
-class YummyApi(private val token: String) {
+class YummyApi private constructor(private val token: String, private val cache: ResponseCache?) {
+    constructor(token: String) : this(token, null)
+    internal constructor(token: String, directory: java.io.File) : this(token, DiskResponseCache(directory))
     init { require(token.isNotBlank() && token.none { it.isISOControl() }) }
 
-    internal suspend fun catalog(query: String, offset: Int = 0, filter: DiscoveryFilter = DiscoveryFilter()): CatalogPage = withContext(Dispatchers.IO) {
-        parseCatalogPage(request(discoveryUrl(query, offset, filter)))
+    private fun <T> publicRead(url: String, policy: CachePolicy, force: Boolean, parse: (String) -> T): CachedValue<T> {
+        val storage = cache
+        return if (storage != null && publicCacheEligible(url))
+            readCached(storage, url, policy, System.currentTimeMillis(), force, parse) { request(url) }
+        else CachedValue(parse(request(url)), false, false)
     }
 
-    suspend fun detail(id: String): Anime = withContext(Dispatchers.IO) {
+    internal suspend fun catalog(query: String, offset: Int = 0, filter: DiscoveryFilter = DiscoveryFilter(), force: Boolean = false): CachedValue<CatalogPage> = withContext(Dispatchers.IO) {
+        publicRead(discoveryUrl(query, offset, filter), CachePolicy(300_000, 604_800_000), force, ::parseCatalogPage)
+    }
+
+    internal suspend fun detail(id: String, force: Boolean = false): CachedValue<Anime> = withContext(Dispatchers.IO) {
         require(id.matches(Regex("[1-9][0-9]{0,9}")))
-        parseDetail(request("$BASE/anime/$id"))
+        publicRead("$BASE/anime/$id", CachePolicy(900_000, 604_800_000), force, ::parseDetail)
     }
 
     internal suspend fun episodes(id: String): List<Episode> = withContext(Dispatchers.IO) {
@@ -83,8 +92,8 @@ class YummyApi(private val token: String) {
         parseEpisodeDirectory(request("$BASE/anime/$id/videos"))
     }
 
-    internal suspend fun schedule(): List<ScheduleItem> = withContext(Dispatchers.IO) {
-        parseSchedule(request("$BASE/anime/schedule"))
+    internal suspend fun schedule(force: Boolean = false): CachedValue<List<ScheduleItem>> = withContext(Dispatchers.IO) {
+        publicRead("$BASE/anime/schedule", CachePolicy(120_000, 86_400_000), force, ::parseSchedule)
     }
 
     internal suspend fun login(email: String, password: String): AccountSession = withContext(Dispatchers.IO) {
