@@ -10,16 +10,16 @@
 <p align="center">
   <img alt="Android 8+" src="https://img.shields.io/badge/Android-8%2B-3DDC84?logo=android&logoColor=white">
   <img alt="Kotlin" src="https://img.shields.io/badge/Kotlin-2.4-7F52FF?logo=kotlin&logoColor=white">
-  <img alt="Version 0.4.0" src="https://img.shields.io/badge/version-0.4.0-64748b">
+  <img alt="Version 0.5.0" src="https://img.shields.io/badge/version-0.5.0-64748b">
 </p>
 
-> Проект находится в разработке. На скриншотах демонстрационный каталог. Подключение к API проверено отдельно от приложения; просмотр видео пока недоступен.
+> Проект находится в разработке. На скриншотах демонстрационный каталог. Подключение к API проверено отдельно от приложения; просмотр серий YummyAnime пока недоступен. Плеер и офлайн-загрузки проверены на открытом тестовом видео.
 
 ## Интерфейс
 
 <p align="center">
   <img src="docs/images/catalog-dark.png" alt="Каталог, тёмная тема" width="30%">
-  <img src="docs/images/detail-dark.png" alt="Карточка аниме" width="30%">
+  <img src="docs/images/downloads-dark.png" alt="Загрузки, тестовый материал" width="30%">
   <img src="docs/images/catalog-light.png" alt="Каталог, светлая тема" width="30%">
 </p>
 
@@ -34,7 +34,8 @@
 | Загрузка постеров | Реализована, не проверена с реальным каталогом |
 | Серии и озвучки | Реализован список; проверены тестовые ответы API |
 | Личная библиотека и аккаунт | В плане |
-| Воспроизведение | В плане |
+| Воспроизведение | Media3, проверено на тестовом MP4 |
+| Загрузки и офлайн | Очередь, локальный кэш, позиция, удаление; проверено на тестовом MP4 |
 
 ## Как устроен клиент
 
@@ -42,7 +43,7 @@
   <img src="docs/images/architecture.svg" alt="Архитектура Android-клиента" width="100%">
 </p>
 
-Kotlin, Jetpack Compose, Android RuntimeShader, Coroutines, kotlinx.serialization. Подключение к YummyAnime через официальный HTTPS API. Клиент не содержит собственного сервера.
+Kotlin, Jetpack Compose, Android RuntimeShader, Coroutines, kotlinx.serialization, AndroidX Media3. Подключение к YummyAnime через официальный HTTPS API. Клиент не содержит собственного сервера.
 
 ## Сборка
 
@@ -58,7 +59,7 @@ Kotlin, Jetpack Compose, Android RuntimeShader, Coroutines, kotlinx.serializatio
 
 ## Проверки
 
-29 модульных тестов: каталог, постраничная загрузка, обработка ответов API, серии, озвучки и проверка адресов изображений. Установка и запуск проверены на эмуляторе Android 16.
+36 модульных тестов. На Android 16 проверены установка, загрузка открытого видео, воспроизведение из кэша, сохранение позиции и удаление. [Подробности видеоподсистемы](docs/media.md).
 
 YummyGlass не является официальным приложением YummyAnime или Apple. Демонстрационные иллюстрации созданы программно для проекта.
 

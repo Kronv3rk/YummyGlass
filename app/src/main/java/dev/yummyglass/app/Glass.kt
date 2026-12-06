@@ -55,19 +55,19 @@ internal fun Modifier.glass(dark: Boolean, radius: Int): Modifier {
 
 @Composable
 internal fun GlassDock(dark: Boolean, searching: Boolean, onCatalog: () -> Unit,
-                       onSearch: () -> Unit, onSettings: () -> Unit) {
+                       onSearch: () -> Unit, onDownloads: () -> Unit, onSettings: () -> Unit) {
     val color = MaterialTheme.colorScheme.onBackground
     Row(Modifier.fillMaxWidth().glass(dark, 30).padding(5.dp),
         horizontalArrangement = Arrangement.spacedBy(3.dp)) {
         val items = listOf(Triple("Каталог", !searching, onCatalog),
-            Triple("Поиск", searching, onSearch), Triple("Настройки", false, onSettings))
+            Triple("Поиск", searching, onSearch), Triple("Загрузки", false, onDownloads), Triple("Настройки", false, onSettings))
         for ((label, selected, action) in items) {
             Column(Modifier.weight(1f).clip(RoundedCornerShape(24.dp))
                 .background(if (selected) Color.White.copy(alpha = if (dark) .15f else .70f) else Color.Transparent)
                 .clickable(role = Role.Button, onClick = action).heightIn(min = 52.dp).padding(vertical = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center) {
-                Text(when(label) { "Каталог" -> "▦"; "Поиск" -> "⌕"; else -> "⚙" },
+                Text(when(label) { "Каталог" -> "▦"; "Поиск" -> "⌕"; "Загрузки" -> "↓"; else -> "⚙" },
                     fontSize = 21.sp, color = color, lineHeight = 24.sp)
                 Text(label, fontSize = 11.sp, color = color, fontWeight = if(selected) FontWeight.SemiBold else FontWeight.Normal)
             }

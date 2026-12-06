@@ -62,6 +62,7 @@ private fun YummyGlass() {
         val searchFocus = remember { FocusRequester() }
         val keyboard = LocalSoftwareKeyboardController.current
         var settingsDialog by remember { mutableStateOf(false) }
+        var showDownloads by rememberSaveable { mutableStateOf(false) }
         var selected by remember { mutableStateOf<Anime?>(null) }
         var paging by remember(query) { mutableStateOf(CatalogPaging()) }
         var requestedOffset by remember(query) { mutableIntStateOf(0) }
@@ -117,11 +118,15 @@ private fun YummyGlass() {
         val results = if (api == null) searchCatalog(sampleCatalog, query) else paging.items
         val background = if (dark) listOf(Color(0xFF101A30), Color(0xFF291F42), Color(0xFF0A1421))
             else listOf(Color(0xFFE5EFFF), Color(0xFFF4E7FA), Color(0xFFE7F4F7))
-        BackHandler(enabled = selected != null) { if (showEpisodes) showEpisodes = false else { selected = null; detail = null } }
+        BackHandler(enabled = selected != null || showDownloads) { if (showDownloads) showDownloads = false else if (showEpisodes) showEpisodes = false else { selected = null; detail = null } }
         Box(Modifier.fillMaxSize().background(Brush.linearGradient(background)).safeDrawingPadding()) {
             Column(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 12.dp)) {
                 val current = selected
-                if (current == null) {
+                if (showDownloads) {
+                    CompositionLocalProvider(LocalContentColor provides scheme.onBackground) {
+                        DownloadsScreen(dark, onBack = { showDownloads = false })
+                    }
+                } else if (current == null) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text("YummyGlass", fontSize = 14.sp, color = scheme.onBackground.copy(alpha = .7f))
@@ -185,10 +190,12 @@ private fun YummyGlass() {
                         }
                     }
                     Spacer(Modifier.height(8.dp))
-                    GlassDock(dark, query.isNotBlank(), onCatalog = { query = ""; keyboard?.hide() }, onSearch = { searchFocus.requestFocus(); keyboard?.show() }, onSettings = { settingsDialog = true })
+                    GlassDock(dark, query.isNotBlank(), onCatalog = { query = ""; keyboard?.hide() }, onSearch = { searchFocus.requestFocus(); keyboard?.show() }, onDownloads = { keyboard?.hide(); showDownloads = true }, onSettings = { settingsDialog = true })
                 } else if (showEpisodes) {
-                    EpisodeDirectoryScreen(episodes, episodesLoading, episodesError, dark,
-                        onRetry = { episodesRetry++ }, onBack = { showEpisodes = false })
+                    CompositionLocalProvider(LocalContentColor provides scheme.onBackground) {
+                        EpisodeDirectoryScreen(episodes, episodesLoading, episodesError, dark,
+                            onRetry = { episodesRetry++ }, onBack = { showEpisodes = false })
+                    }
                 } else {
                     val item = detail ?: current
                     TextButton(onClick = { selected = null; detail = null }) { Text("Назад") }
