@@ -46,7 +46,35 @@ jobs:
           "$manager" --sdk_root="$sdk" --install "platforms;android-37.0" "build-tools;36.0.0"
           test -f "$sdk/platforms/android-37.0/android.jar"
       - name: Unit tests, lint and APK
+        env:
+          YUMMY_APPLICATION_TOKEN: ''
         run: ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest
+
+      - name: Verify demonstration APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="$ANDROID_HOME/build-tools/36.0.0"
+          apk="app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$apk"
+          mkdir -p build/ci-demo
+          "$sdk/apksigner" verify --verbose --print-certs "$apk" > build/ci-demo/signature.txt
+          "$sdk/aapt2" dump badging "$apk" > build/ci-demo/package.txt
+          grep -q "^package: name='dev.yummyglass.app'" build/ci-demo/package.txt
+          grep -q '^application-debuggable' build/ci-demo/package.txt
+          cp "$apk" build/ci-demo/YummyGlass-demo.apk
+          (cd build/ci-demo && sha256sum YummyGlass-demo.apk > SHA256SUMS)
+          printf 'Demonstration build without live API configuration\nCommit: %s\n' "$GITHUB_SHA" > build/ci-demo/README.txt
+      - name: Store demonstration build and checks
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: YummyGlass-demo-${{ github.sha }}
+          path: |
+            build/ci-demo/
+            app/build/test-results/testDebugUnitTest/TEST-*.xml
+            app/build/reports/lint-results-debug.html
+          if-no-files-found: error
+          retention-days: 7
 
   instrumentation:
     if: github.event_name == 'workflow_dispatch' && inputs.instrumentation
