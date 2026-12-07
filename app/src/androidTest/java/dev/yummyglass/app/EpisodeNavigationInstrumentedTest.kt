@@ -75,4 +75,31 @@ class EpisodeNavigationInstrumentedTest {
             instrumentation.runOnMainSync { activity.finish() }
         }
     }
+
+    @Test fun unsupportedEpisodeHasNoExternalPlaybackAction() {
+        val episodes = listOf(Episode("1", 1.0, listOf(
+            VideoSource(10, "Other", "Other", "https://example.invalid/fixture")
+        )))
+        val activity = instrumentation.startActivitySync(
+            Intent(instrumentation.targetContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        ) as MainActivity
+        try {
+            instrumentation.runOnMainSync {
+                activity.setContent {
+                    MaterialTheme {
+                        Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+                            EpisodeDirectoryScreen(episodes, false, null, false, {}, {})
+                        }
+                    }
+                }
+            }
+            assertNotNull(awaitNode("Нет источника для просмотра в приложении"))
+            val labels = descendants(instrumentation.uiAutomation.rootInActiveWindow).mapNotNull { it.text?.toString() }
+            assertFalse(labels.any { it.contains("браузер", ignoreCase = true) })
+            assertFalse(labels.contains("Смотреть в приложении"))
+        } finally {
+            instrumentation.runOnMainSync { activity.finish() }
+        }
+    }
+
 }

@@ -10,3 +10,13 @@ internal fun embeddedPlayerUrl(raw: String?): String? {
 
 internal fun restoredEmbeddedUrl(initial: String, choices: List<String>, saved: String?): String =
     embeddedPlayerUrl(saved)?.takeIf { it == initial || it in choices } ?: initial
+
+internal fun embeddedSources(sources: List<VideoSource>): List<VideoSource> =
+    sources.filter { embeddedPlayerUrl(it.embedUrl) != null }
+
+internal fun embeddedNavigationAllowed(raw: String, mainFrame: Boolean): Boolean {
+    if (mainFrame) return embeddedPlayerUrl(raw) != null
+    if (safePublicHttpsUrl(raw) != null) return true
+    val scheme = runCatching { URI(raw).scheme }.getOrNull()
+    return scheme in setOf("about", "data", "blob")
+}

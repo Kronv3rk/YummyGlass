@@ -1,7 +1,5 @@
 package dev.yummyglass.app
 
-import android.content.Intent
-import androidx.core.net.toUri
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.*
 import androidx.compose.foundation.layout.*
@@ -60,14 +58,14 @@ internal fun EpisodeDirectoryScreen(
                 Column(Modifier.fillMaxWidth().glass(dark, 20).padding(16.dp)) {
                     Text("Серия ${episode.number}", fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(6.dp))
-                    val sources = episode.sources.filter { safePublicHttpsUrl(it.embedUrl) != null }
+                    val sources = if (BuildConfig.EMBEDDED_PLAYBACK) embeddedSources(episode.sources) else emptyList()
                     var chosenId by rememberSaveable(episode.number, initialVideoId) {
                         mutableStateOf(sources.firstOrNull { it.id == initialVideoId }?.id ?: sources.firstOrNull()?.id)
                     }
                     var expanded by remember { mutableStateOf(false) }
                     val chosen = sources.firstOrNull { it.id == chosenId } ?: sources.firstOrNull()
                     fun labelFor(source: VideoSource) = listOfNotNull(source.dubbing, source.provider).joinToString(" · ").ifBlank { "Источник" }
-                    if (chosen == null) Text("Нет доступного видео")
+                    if (chosen == null) Text("Нет источника для просмотра в приложении")
                     else {
                         Box {
                             OutlinedButton(onClick = { expanded = true }, enabled = sources.size > 1, modifier = Modifier.fillMaxWidth()) { Text(labelFor(chosen)) }
@@ -77,22 +75,15 @@ internal fun EpisodeDirectoryScreen(
                                 }
                             }
                         }
-                        val source = chosen
-                        val url = source.embedUrl?.let(::safePublicHttpsUrl)
+                        val url = embeddedPlayerUrl(chosen.embedUrl)
                         if (url != null) {
-                            if (BuildConfig.DEBUG && embeddedPlayerUrl(url) != null) {
-                                Button(onClick = {
-                                    launchError = !EmbeddedPlayerActivity.open(context, url, episode.sources)
-                                }, modifier = Modifier.fillMaxWidth()) { Text("Смотреть в приложении") }
-                            }
-                            TextButton(onClick = {
-                                launchError = false
-                                try {
-                                    val intent = Intent(Intent.ACTION_VIEW, url.toUri())
-                                        .addCategory(Intent.CATEGORY_BROWSABLE)
-                                    context.startActivity(intent)
-                                } catch (_: Exception) { launchError = true }
-                            }) { Text("Открыть в браузере") }
+                            Button(onClick = {
+                                launchError = !EmbeddedPlayerActivity.open(context, url, sources)
+                            }, modifier = Modifier.fillMaxWidth()) { Text("Смотреть в приложении") }
+                        }
+                        if (sources.size < episode.sources.size) {
+                            Text("Некоторые источники недоступны для встроенного просмотра.",
+                                style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }

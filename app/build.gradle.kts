@@ -17,11 +17,13 @@ android {
         targetSdk = 36
         buildConfigField("String", "YUMMY_APPLICATION_TOKEN", "\"" + applicationToken + "\"")
         buildConfigField("boolean", "DEMO_MEDIA", "false")
+        buildConfigField("boolean", "EMBEDDED_PLAYBACK", "false")
         versionCode = 9
         versionName = "0.9.0"
     }
     buildTypes {
         debug {
+            buildConfigField("boolean", "EMBEDDED_PLAYBACK", "true")
             buildConfigField("boolean", "DEMO_MEDIA", "true")
         }
         release {
@@ -33,6 +35,7 @@ android {
             initWith(getByName("release"))
             applicationIdSuffix = ".alpha"
             versionNameSuffix = "-alpha.1"
+            buildConfigField("boolean", "EMBEDDED_PLAYBACK", "true")
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += listOf("release")
         }

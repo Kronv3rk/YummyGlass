@@ -147,4 +147,28 @@ class EmbeddedPlayerLifecycleInstrumentedTest {
             await("Retry page did not load") { js(replacement, "Boolean(document.getElementById('fixture'))") == "true" }
         }
     }
+
+    @Test fun externalLinksKeepUserInEmbeddedPlayer() {
+        withFixture("""
+            <!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
+            <p id="fixture">Fixture</p>
+            <a id="external" href="https://example.invalid/" style="display:block;padding:20px">External link</a>
+            <a id="custom" href="intent://fixture/#Intent;scheme=fixture;end" style="display:block;padding:20px">External app</a>
+        """.trimIndent()) { activity ->
+            val selected = checkNotNull(web(activity))
+            await("Fixture not loaded") { js(selected, "Boolean(document.getElementById('fixture'))") == "true" }
+            assertFalse(main {
+                views(activity.window.decorView).filterIsInstance<Button>().any { it.text.toString().contains("браузер", true) }
+            })
+            for (id in listOf("external", "custom")) {
+                tap(selected, id)
+                SystemClock.sleep(700)
+                assertSame(selected, web(activity))
+                assertEquals("true", js(selected, "Boolean(document.getElementById('fixture'))"))
+                assertEquals(instrumentation.targetContext.packageName,
+                    instrumentation.uiAutomation.rootInActiveWindow?.packageName?.toString())
+            }
+        }
+    }
+
 }

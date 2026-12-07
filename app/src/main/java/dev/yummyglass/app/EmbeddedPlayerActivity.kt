@@ -25,7 +25,6 @@ import android.widget.Spinner
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
-import androidx.core.net.toUri
 import java.io.ByteArrayInputStream
 
 class EmbeddedPlayerActivity : ComponentActivity() {
@@ -44,7 +43,7 @@ class EmbeddedPlayerActivity : ComponentActivity() {
         internal var testPageLoader: ((WebView) -> Unit)? = null
 
         internal fun open(context: Context, url: String, sources: List<VideoSource>): Boolean {
-            if (!BuildConfig.DEBUG) return false
+            if (!BuildConfig.EMBEDDED_PLAYBACK) return false
             val safe = embeddedPlayerUrl(url) ?: return false
             val choices = (sources.mapNotNull { source ->
                 val link = embeddedPlayerUrl(source.embedUrl) ?: return@mapNotNull null
@@ -61,7 +60,7 @@ class EmbeddedPlayerActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (!BuildConfig.DEBUG) { finish(); return }
+        if (!BuildConfig.EMBEDDED_PLAYBACK) { finish(); return }
         val url = embeddedPlayerUrl(intent.getStringExtra(EXTRA_URL)) ?: run { finish(); return }
         val urls = intent.getStringArrayListExtra(EXTRA_URLS).orEmpty()
         val labels = intent.getStringArrayListExtra(EXTRA_LABELS).orEmpty()
@@ -88,12 +87,8 @@ class EmbeddedPlayerActivity : ComponentActivity() {
             isAllCaps = false
             setOnClickListener { click() }
         }
-        listOf(action("Назад") { finish() }, action("Повторить") { load(session.url) },
-            action("В браузере") {
-                try {
-                    startActivity(Intent(Intent.ACTION_VIEW, session.url.toUri()).addCategory(Intent.CATEGORY_BROWSABLE))
-                } catch (_: Exception) { status.text = "Не удалось открыть браузер."; status.visibility = View.VISIBLE }
-            }).forEach { bar.addView(it, LinearLayout.LayoutParams(0, -2, 1f)) }
+        listOf(action("Назад") { finish() }, action("Повторить") { load(session.url) })
+            .forEach { bar.addView(it, LinearLayout.LayoutParams(0, -2, 1f)) }
         status = TextView(this).apply { setTextColor(Color.WHITE) }
         column.addView(bar)
         if (choices.size > 1 && choices.any { it.first == url }) {
@@ -143,10 +138,11 @@ class EmbeddedPlayerActivity : ComponentActivity() {
             settings.setSupportMultipleWindows(false)
             settings.javaScriptCanOpenWindowsAutomatically = false
             settings.mediaPlaybackRequiresUserGesture = true
+            setDownloadListener { _, _, _, _, _ -> Unit }
             CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-                    request.isForMainFrame && embeddedPlayerUrl(request.url.toString()) == null
+                    !embeddedNavigationAllowed(request.url.toString(), request.isForMainFrame)
 
                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                     val scheme = request.url.scheme?.lowercase()
