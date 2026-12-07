@@ -10,6 +10,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -86,8 +88,10 @@ private fun YummyGlass() {
         }
         var selected by remember { mutableStateOf<Anime?>(null) }
         var paging by remember(query, filters) { mutableStateOf(CatalogPaging()) }
+        var pagingStale by remember(query, filters) { mutableStateOf(false) }
         var requestedOffset by remember(query, filters) { mutableIntStateOf(0) }
         var detail by remember { mutableStateOf<Anime?>(null) }
+        var detailStale by remember(selected?.id) { mutableStateOf(false) }
         var loading by remember(query, filters) { mutableStateOf(false) }
         var detailLoading by remember { mutableStateOf(false) }
         var error by remember(query, filters) { mutableStateOf<String?>(null) }
@@ -99,15 +103,17 @@ private fun YummyGlass() {
         var episodesLoading by remember(selected?.id) { mutableStateOf(false) }
         var episodesError by remember(selected?.id) { mutableStateOf<String?>(null) }
         var episodesRetry by remember { mutableIntStateOf(0) }
-        val api = remember { BuildConfig.YUMMY_APPLICATION_TOKEN.takeIf { it.isNotBlank() }?.let(::YummyApi) }
+        val api = remember { BuildConfig.YUMMY_APPLICATION_TOKEN.takeIf { it.isNotBlank() }?.let { YummyApi(it, java.io.File(context.cacheDir, "public_catalog_v1")) } }
         LaunchedEffect(api, query, filters, retry, requestedOffset) {
-            if (requestedOffset == 0) paging = CatalogPaging()
+            if (requestedOffset == 0) { paging = CatalogPaging(); pagingStale = false }
             error = null
             loading = api != null
             if (api != null) {
                 try {
                     if (query.isNotBlank()) delay(350)
-                    paging = paging.append(api.catalog(query, requestedOffset, filters))
+                    val page = api.catalog(query, requestedOffset, filters, force = retry > 0)
+                    paging = paging.append(page.value)
+                    pagingStale = pagingStale || page.stale
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) { error = errorMessage(e) }
                 finally { loading = false }
@@ -119,7 +125,7 @@ private fun YummyGlass() {
             val item = selected
             detailLoading = api != null && item != null
             if (api != null && item != null) {
-                try { detail = api.detail(item.id) }
+                try { val result = api.detail(item.id, force = detailRetry > 0); detail = result.value; detailStale = result.stale }
                 catch (e: CancellationException) { throw e }
                 catch (e: Exception) { detailError = errorMessage(e) }
                 finally { detailLoading = false }
@@ -176,7 +182,7 @@ private fun YummyGlass() {
                     }
                 } else if (current == null && section == "schedule") {
                     CompositionLocalProvider(LocalContentColor provides scheme.onBackground) {
-                        ScheduleScreen(api, dark, onOpen = ::openAnime, onBack = { navigate(AppSection.CATALOG) })
+                        ScheduleScreen(api, library, dark, onOpen = ::openAnime, onBack = { navigate(AppSection.CATALOG) })
                     }
                 } else if (current == null) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -207,6 +213,12 @@ private fun YummyGlass() {
                             color = scheme.onBackground, modifier = Modifier.weight(1f))
                         TextButton(onClick = { keyboard?.hide(); filterDialog = true }) { Text("Фильтры") }
                     }
+                    if (pagingStale) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Сохранённый каталог · без обновления", color = scheme.onBackground, modifier = Modifier.weight(1f))
+                            TextButton(onClick = { requestedOffset = 0; retry++ }) { Text("Обновить") }
+                        }
+                    }
                     if (loading && results.isEmpty()) {
                         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator()
@@ -224,6 +236,21 @@ private fun YummyGlass() {
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                             contentPadding = PaddingValues(bottom = 16.dp)
                         ) {
+                            val recommended = if (query.isBlank() && filters == DiscoveryFilter()) recommendAnime(results, library) else emptyList()
+                            if (recommended.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                                Column {
+                                    Text("Может понравиться", color = scheme.onBackground, fontWeight = FontWeight.SemiBold)
+                                    Text("По жанрам из вашей библиотеки", color = scheme.onBackground.copy(alpha = .7f), fontSize = 12.sp)
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        items(recommended, key = { it.id }) { anime ->
+                                            Column(Modifier.width(112.dp).clickable { openAnime(anime) }.padding(vertical = 8.dp)) {
+                                                Poster(anime, Modifier.fillMaxWidth().aspectRatio(.70f))
+                                                Text(anime.title, color = scheme.onBackground, maxLines = 2, fontSize = 13.sp)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             items(results, key = { it.id }) { anime ->
                                 AnimeCard(anime, dark) { openAnime(anime) }
                             }
@@ -268,6 +295,7 @@ private fun YummyGlass() {
                             if (item.genre.isNotBlank()) Text(item.genre, color = scheme.onBackground)
                             item.episodes?.let { Text("Серий: $it", color = scheme.onBackground) }
                             item.airedEpisodes?.let { Text("Вышло: $it", color = scheme.onBackground) }
+                            if (detailStale) Text("Сохранённая карточка", color = scheme.onBackground)
                             if (detailLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
                             detailError?.let {
                                 Text(it, color = scheme.onBackground)
