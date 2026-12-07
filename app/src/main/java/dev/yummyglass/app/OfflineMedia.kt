@@ -77,8 +77,11 @@ internal object OfflineMedia {
             StreamKind.DASH -> MimeTypes.APPLICATION_MPD
         }).build()
 
+    fun usableBytes(context: Context): Long = context.noBackupFilesDir.usableSpace
+
     fun enqueue(context: Context, asset: PlaybackAsset) {
         require(asset.canDownload && PlaybackCatalog.find(asset.id) == asset)
+        check(hasDownloadSpace(usableBytes(context))) { "Insufficient free space" }
         val request = DownloadRequest.Builder(asset.id, Uri.parse(asset.url))
             .setMimeType(MimeTypes.VIDEO_MP4).build()
         DownloadService.sendAddDownload(context, YummyDownloadService::class.java, request, false)

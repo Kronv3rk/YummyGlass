@@ -19,11 +19,26 @@ import kotlinx.coroutines.withContext
 private data class DownloadSnapshot(val state: Int, val progress: Float, val bytes: Long)
 
 @UnstableApi
+private fun Int.toQueueStage(): QueueStage = when (this) {
+    Download.STATE_QUEUED -> QueueStage.QUEUED
+    Download.STATE_DOWNLOADING -> QueueStage.DOWNLOADING
+    Download.STATE_STOPPED -> QueueStage.STOPPED
+    Download.STATE_COMPLETED -> QueueStage.COMPLETED
+    Download.STATE_FAILED -> QueueStage.FAILED
+    Download.STATE_REMOVING -> QueueStage.REMOVING
+    Download.STATE_RESTARTING -> QueueStage.RESTARTING
+    else -> QueueStage.UNKNOWN
+}
+
+@UnstableApi
 @Composable
 internal fun DownloadsScreen(dark: Boolean, onBack: () -> Unit) {
     val context = LocalContext.current
     val manager = remember { OfflineMedia.manager(context) }
     var downloads by remember { mutableStateOf<Map<String, DownloadSnapshot>>(emptyMap()) }
+    var initialized by remember { mutableStateOf(false) }
+    var freeBytes by remember { mutableLongStateOf(-1L) }
+    var batch by remember { mutableStateOf<QueueAction?>(null) }
     var wifiOnly by remember { mutableStateOf(OfflineMedia.wifiOnly(context)) }
     var message by remember { mutableStateOf<String?>(null) }
     var deleting by remember { mutableStateOf<PlaybackAsset?>(null) }
@@ -44,6 +59,8 @@ internal fun DownloadsScreen(dark: Boolean, onBack: () -> Unit) {
                 }.toMap()
             }
             downloads = saved
+            freeBytes = withContext(Dispatchers.IO) { OfflineMedia.usableBytes(context) }
+            initialized = manager.isInitialized
             delay(500)
         }
     }
@@ -63,6 +80,24 @@ internal fun DownloadsScreen(dark: Boolean, onBack: () -> Unit) {
     val usedBytes = downloads.values.sumOf { it.bytes.coerceAtLeast(0L) }
     Text("Занято загрузками: %.1f МБ".format(usedBytes / 1_000_000.0),
         style = MaterialTheme.typography.bodySmall)
+    Text(if (freeBytes >= 0) "Свободно: %.1f ГБ".format(freeBytes / 1_000_000_000.0) else "Проверка свободного места",
+        style = MaterialTheme.typography.bodySmall)
+    val queue = PlaybackCatalog.assets.map { QueueItem(it, downloads[it.id]?.state?.toQueueStage()) }
+    val add = queueTargets(queue, QueueAction.ADD)
+    val pause = queueTargets(queue, QueueAction.PAUSE)
+    val resume = queueTargets(queue, QueueAction.RESUME)
+    if (initialized && PlaybackCatalog.assets.isNotEmpty()) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            TextButton(enabled = add.isNotEmpty() && hasDownloadSpace(freeBytes),
+                onClick = { batch = QueueAction.ADD }, modifier = Modifier.weight(1f)) { Text("Скачать доступные") }
+            TextButton(enabled = pause.isNotEmpty(), onClick = { batch = QueueAction.PAUSE },
+                modifier = Modifier.weight(1f)) { Text("Пауза всем") }
+            TextButton(enabled = resume.isNotEmpty(), onClick = { batch = QueueAction.RESUME },
+                modifier = Modifier.weight(1f)) { Text("Продолжить все") }
+        }
+        if (!hasDownloadSpace(freeBytes)) Text("Для новых загрузок нужно не менее 128 МиБ свободного места.",
+            color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+    }
     Spacer(Modifier.height(8.dp))
     message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     if (PlaybackCatalog.assets.isEmpty()) {
@@ -105,7 +140,7 @@ internal fun DownloadsScreen(dark: Boolean, onBack: () -> Unit) {
                     }
                     when (state?.state) {
                         null, Download.STATE_FAILED -> Button(onClick = { action { OfflineMedia.enqueue(context, asset) } },
-                            enabled = asset.canDownload, modifier = Modifier.fillMaxWidth()) { Text("Скачать") }
+                            enabled = initialized && asset.canDownload && hasDownloadSpace(freeBytes), modifier = Modifier.fillMaxWidth()) { Text("Скачать") }
                         Download.STATE_DOWNLOADING, Download.STATE_QUEUED -> TextButton(onClick = {
                             action { OfflineMedia.stop(context, asset.id, true) }
                         }) { Text("Приостановить") }
@@ -119,6 +154,36 @@ internal fun DownloadsScreen(dark: Boolean, onBack: () -> Unit) {
                 }
             }
         }
+    }
+    batch?.let { operation ->
+        val targets = queueTargets(queue, operation)
+        AlertDialog(
+            onDismissRequest = { batch = null },
+            title = { Text(when (operation) {
+                QueueAction.ADD -> "Добавить загрузки?"
+                QueueAction.PAUSE -> "Приостановить загрузки?"
+                QueueAction.RESUME -> "Продолжить загрузки?"
+            }) },
+            text = { Text("Количество: ${targets.size}. Завершённые загрузки не изменятся.") },
+            confirmButton = {
+                TextButton(enabled = targets.isNotEmpty() && (operation != QueueAction.ADD || hasDownloadSpace(freeBytes)),
+                    onClick = {
+                        var sent = 0
+                        targets.forEach { asset ->
+                            if (runCatching {
+                                when (operation) {
+                                    QueueAction.ADD -> OfflineMedia.enqueue(context, asset)
+                                    QueueAction.PAUSE -> OfflineMedia.stop(context, asset.id, true)
+                                    QueueAction.RESUME -> OfflineMedia.stop(context, asset.id, false)
+                                }
+                            }.isSuccess) sent++
+                        }
+                        message = "Передано команд: $sent из ${targets.size}."
+                        batch = null
+                    }) { Text("Подтвердить") }
+            },
+            dismissButton = { TextButton(onClick = { batch = null }) { Text("Отмена") } }
+        )
     }
     deleting?.let { asset ->
         AlertDialog(onDismissRequest = { deleting = null }, title = { Text("Удалить загрузку?") },
