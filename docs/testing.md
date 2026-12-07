@@ -1,0 +1,59 @@
+# Проверка приложения
+
+## Локальная среда
+
+JDK 17, Android SDK 37, Gradle Wrapper 9.8.0. Для воспроизведения приведённых ниже испытаний используется изолированный эмулятор Android 16 (API 36). Реальный аккаунт и идентификатор приложения не нужны. Не выполняйте эти сценарии на личном устройстве с пользовательскими данными.
+
+```powershell
+.\gradlew.bat --offline :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest
+```
+
+Android Emulator 37.3.10 под Windows с RTX 4060: для испытаний WebView выбран режим `-gpu host`. В режимах `swiftshader_indirect` и `swangle` процесс QEMU завершался с кодом 0xc0000005 при воспроизведении открытого MP4. Это наблюдение о конкретной среде, а не универсальная рекомендация отключать программный рендеринг.
+
+Установка и регрессионный прогон без реального каталога:
+
+```powershell
+$adb = Join-Path $env:ANDROID_HOME 'platform-tools\adb.exe'
+$serial = 'emulator-5580'
+& $adb -s $serial install -r app\build\outputs\apk\debug\app-debug.apk
+& $adb -s $serial install -r app\build\outputs\apk\androidTest\debug\app-debug-androidTest.apk
+$names = @(
+    'CatalogNavigationInstrumentedTest',
+    'DownloadSchedulerInstrumentedTest',
+    'EmbeddedFullscreenInstrumentedTest',
+    'EpisodeNavigationInstrumentedTest',
+    'LibraryMigrationTest',
+    'ReliabilityInstrumentedTest',
+    'SessionVaultInstrumentedTest',
+    'EmbeddedPlayerLifecycleInstrumentedTest',
+    'EmbeddedOpenVideoInstrumentedTest',
+    'AdaptivePlaybackInstrumentedTest'
+)
+$classes = ($names | ForEach-Object { 'dev.yummyglass.app.' + $_ }) -join ','
+& $adb -s $serial shell am instrument -w -e class $classes dev.yummyglass.app.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+Команда рассчитана на уже запущенный тестовый AVD с указанным serial; перед установкой проверьте `adb devices`. Внешняя сеть нужна только для открытых тестовых MP4, HLS и DASH. Два теста жизненного цикла WebView запускают настоящий EmbeddedPlayerActivity с локальной HTML-страницей, которую инструментальный тест передаёт внутри процесса debug-сборки. В неё не подставляются страницы реальных провайдеров. Тест завершения renderer использует WebViewRenderProcess.terminate() на API 29+; он не завершает эмулятор и не затрагивает другие приложения.
+
+## Результат 7 декабря 2026 г.
+
+| Проверка | Результат |
+| --- | --- |
+| JVM-тесты | 136/136 |
+| Каталог: восстановление фильтра, поиска и карточки после recreate | 1/1 |
+| Системный планировщик загрузок | 2/2 |
+| Полноэкранный контейнер и события старого WebView | 2/2 |
+| Переход к серии и выбор озвучки | 1/1 |
+| Миграция и запись библиотеки | 3/3 |
+| Дисковый кэш | 2/2 |
+| Android Keystore | 1/1 |
+| Поворот и восстановление WebView после terminate | 2/2 |
+| Открытый MP4 в WebView и fullscreen | 1/1 |
+| Открытые HLS/DASH, аудио и WebVTT | 2/2 |
+| Android Lint | 0 ошибок, 11 предупреждений |
+
+Итого 17 инструментальных тестов. Все перечисленные испытания прошли на Android 16 с Google WebView 133.0.6943.137. При повороте реального экрана EmbeddedPlayerActivity сохранился тот же экземпляр WebView, выбранная озвучка и продвижение позиции открытого видео. После штатного завершения renderer экран не закрылся, старый WebView удалился, повторная загрузка создала новый. Позиция после завершения renderer не восстанавливается.
+
+Результаты не подтверждают работу Aksor, Alloha или Kodik после последних изменений, восстановление реальной пользовательской сессии, разрешение на распространение, скачивание серий или готовность публичной альфы. Проверки реального каталога и сценарии перезагрузки исключены из этого прогона. Альфа-сборка не заменялась.
+
+[WebView: состояние при изменении конфигурации](https://developer.android.com/develop/adaptive-apps/cookbook/webview-state) · [WebViewRenderProcess](https://developer.android.com/reference/android/webkit/WebViewRenderProcess)

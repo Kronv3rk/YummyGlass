@@ -102,7 +102,7 @@ internal fun DownloadsScreen(dark: Boolean, onBack: () -> Unit) {
     message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     if (PlaybackCatalog.assets.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("Нет загруженных серий.")
+            Text("Загрузки серий пока недоступны.")
         }
     } else {
         Text("Проверка воспроизведения", style = MaterialTheme.typography.titleMedium)

@@ -36,6 +36,15 @@ internal fun parseEpisodeDirectory(json: String): List<Episode> {
     }.distinctBy { it.source.id }
     return videos.groupBy { it.number }.map { (number, options) ->
         Episode(number, options.mapNotNull { it.index }.minOrNull(), options.map { it.source })
-    }.sortedWith(compareBy<Episode> { it.index ?: it.number.toDoubleOrNull() ?: Double.POSITIVE_INFINITY }
+    }.sortedWith(compareBy<Episode> { it.number.toDoubleOrNull()?.takeIf(Double::isFinite) ?: Double.POSITIVE_INFINITY }
+        .thenBy { it.index ?: Double.POSITIVE_INFINITY }
         .thenBy { it.number })
+}
+
+internal fun episodeStartIndex(episodes: List<Episode>, videoId: Long?, number: String?): Int {
+    val exactVideo = if (videoId != null) episodes.indexOfFirst { episode ->
+        episode.sources.any { it.id == videoId }
+    } else -1
+    if (exactVideo >= 0) return exactVideo
+    return episodes.indexOfFirst { it.number == number }.coerceAtLeast(0)
 }

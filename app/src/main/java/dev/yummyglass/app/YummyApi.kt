@@ -65,6 +65,26 @@ internal fun parseDetail(json: String): Anime {
     return mapAnime(item)
 }
 
+internal data class RecentVideo(val id: Long, val anime: Anime, val episode: String?,
+    val dubbing: String?, val provider: String?, val date: Long?)
+
+internal fun parseRecentVideos(raw: String): List<RecentVideo> {
+    val root = Json.parseToJsonElement(raw) as? JsonObject
+    val response = root?.get("response") as? JsonObject
+    val videos = response?.get("new_videos") as? JsonArray
+        ?: throw IllegalArgumentException("Missing recent videos")
+    val parsed = videos.mapNotNull { element ->
+        val item = element as? JsonObject ?: return@mapNotNull null
+        val id = (item["video_id"] as? JsonPrimitive)?.longOrNull?.takeIf { it > 0 }
+            ?: return@mapNotNull null
+        val anime = try { mapAnime(item) } catch (_: IllegalArgumentException) { return@mapNotNull null }
+        RecentVideo(id, anime, item.string("ep_title"), item.string("dub_title"),
+            item.string("player_title"), (item["date"] as? JsonPrimitive)?.longOrNull?.takeIf { it in 1..4_133_980_799L })
+    }.distinctBy { it.id }
+    require(videos.isEmpty() || parsed.isNotEmpty()) { "Invalid recent video response" }
+    return parsed
+}
+
 class ApiFailure(val status: Int) : Exception("HTTP $status")
 
 class YummyApi internal constructor(
@@ -97,6 +117,10 @@ class YummyApi internal constructor(
     internal suspend fun episodes(id: String): List<Episode> = withContext(Dispatchers.IO) {
         require(id.matches(Regex("[1-9][0-9]{0,9}")))
         parseEpisodeDirectory(request("$BASE/anime/$id/videos"))
+    }
+
+    internal suspend fun recentVideos(): List<RecentVideo> = withContext(Dispatchers.IO) {
+        parseRecentVideos(request("$BASE/feed"))
     }
 
     internal suspend fun schedule(force: Boolean = false): CachedValue<List<ScheduleItem>> = withContext(Dispatchers.IO) {

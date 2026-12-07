@@ -46,7 +46,8 @@ internal fun AccountDialog(api: YummyApi?, local: LibraryState, onImport: (Libra
             catch (e: ApiFailure) {
                 message = when (e.status) {
                     400, 401, 403, 422 -> "Запрос отклонён. Проверьте данные входа; сервис может требовать hCaptcha."
-                    420, 429 -> "Достигнут лимит запросов. Повторите позже."
+                    420 -> "Сервис запросил hCaptcha. В приложении её прохождение пока не поддерживается."
+                    429 -> "Достигнут лимит запросов. Повторите позже."
                     else -> "Сервис недоступен (HTTP ${e.status})."
                 }
             }

@@ -3,6 +3,7 @@ package dev.yummyglass.app
 import android.app.AlertDialog
 import android.content.Context
 import androidx.media3.common.C
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
@@ -29,11 +30,20 @@ internal object PlayerTrackMenu {
             for (i in 0 until group.length) {
                 if (!group.isTrackSupported(i)) continue
                 val format = group.getTrackFormat(i)
+                val textMime = if (format.sampleMimeType == MimeTypes.APPLICATION_MEDIA3_CUES) format.codecs
+                    else format.sampleMimeType
                 val details = when (type) {
                     C.TRACK_TYPE_VIDEO -> listOfNotNull(
                         format.height.takeIf { it > 0 }?.let { "${it}p" },
                         format.bitrate.takeIf { it > 0 }?.let { "${it / 1000} кбит/с" })
                     else -> listOfNotNull(format.label, format.language?.takeIf { it != "und" },
+                        if (type == C.TRACK_TYPE_TEXT) when (textMime) {
+                            MimeTypes.TEXT_VTT -> "WebVTT"
+                            MimeTypes.APPLICATION_TTML -> "TTML"
+                            MimeTypes.APPLICATION_CEA608 -> "CEA-608"
+                            MimeTypes.APPLICATION_CEA708 -> "CEA-708"
+                            else -> null
+                        } else null,
                         format.channelCount.takeIf { type == C.TRACK_TYPE_AUDIO && it > 0 }?.let { "$it каналов" })
                 }
                 val name = details.distinct().joinToString(" · ").ifBlank { "Дорожка ${g + 1}.${i + 1}" }

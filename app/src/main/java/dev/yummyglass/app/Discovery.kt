@@ -11,7 +11,7 @@ internal data class DiscoveryFilter(
     init {
         require(year == null || year in 1900..2100)
         require(status == null || status in setOf("ongoing", "released", "announcement"))
-        require(sort == null || sort in setOf("year", "title", "rating"))
+        require(sort == null || sort in setOf("catalog", "year", "title", "rating"))
     }
 }
 internal fun discoveryUrl(query: String, offset: Int, filter: DiscoveryFilter): String {
@@ -20,8 +20,10 @@ internal fun discoveryUrl(query: String, offset: Int, filter: DiscoveryFilter): 
     val params = mutableListOf("limit=$CATALOG_PAGE_SIZE", "offset=$offset")
     query.trim().takeIf { it.isNotBlank() }?.let { params += "q=" + URLEncoder.encode(it, "UTF-8") }
     filter.year?.let { params += listOf("from_year=$it", "to_year=$it") }
+    if (filter.sort == "year" && filter.year == null && filter.status != "announcement")
+        params += "to_year=${java.time.Year.now().value}"
     filter.status?.let { params += "status=$it" }
-    filter.sort?.let { params += listOf("sort=$it", "sort_forward=" + (it == "title")) }
+    filter.sort?.takeIf { it != "catalog" }?.let { params += listOf("sort=$it", "sort_forward=" + (it == "title")) }
     return "https://api.yani.tv/anime?" + params.joinToString("&")
 }
 internal fun filterDemo(items: List<Anime>, filter: DiscoveryFilter): List<Anime> {

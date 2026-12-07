@@ -129,4 +129,19 @@ class ApiTransportTest {
         assertEquals("https://api.yani.tv/anime/42/videos", requests.single().url.toString())
         assertNull(playableAsset(episode.sources.single()))
     }
+
+    @Test fun feedUsesOfficialEndpointWithoutUserAuthorizationOrDiskCache() = runBlocking {
+        val cache = MemoryResponseCache()
+        reply("""{"response":{"new_videos":[{"video_id":17,"anime_id":42,"title":"Test","ep_title":"2"}]}}""")
+        val item = api(cache).recentVideos().single()
+        assertEquals(17L, item.id)
+        assertEquals("2", item.episode)
+        val request = requests.single()
+        assertEquals("https://api.yani.tv/feed", request.url.toString())
+        assertEquals("GET", request.requestMethod)
+        assertNull(request.getRequestProperty("Authorization"))
+        assertNull(cache.get("https://api.yani.tv/feed"))
+        assertTrue(request.closed)
+    }
+
 }

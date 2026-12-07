@@ -127,7 +127,7 @@ internal fun DiscoveryDialog(filter: DiscoveryFilter, demo: Boolean, onApply: (D
                     }
                 }
                 Text("Сортировка", modifier = Modifier.padding(top = 12.dp))
-                val options = listOf(null to "По умолчанию", "year" to "Сначала новые", "title" to "По названию") +
+                val options = listOf(null to "Последнее добавленное", "catalog" to "Все аниме", "year" to "По году выпуска", "title" to "По названию") +
                     if (demo) emptyList() else listOf("rating" to "По рейтингу")
                 options.forEach { (value, label) ->
                     Row(verticalAlignment = Alignment.CenterVertically) {

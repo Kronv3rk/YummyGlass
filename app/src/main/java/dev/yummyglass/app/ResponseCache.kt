@@ -38,6 +38,10 @@ internal fun publicCacheEligible(url: String): Boolean {
     }
 }
 
+internal fun isTemporaryReadFailure(error: Exception): Boolean =
+    (error is IOException && error !is javax.net.ssl.SSLException && error !is java.net.ProtocolException) ||
+        (error is ApiFailure && (error.status in listOf(408, 420, 429) || error.status in 500..599))
+
 internal fun <T> readCached(
     cache: ResponseCache, key: String, policy: CachePolicy, now: Long, force: Boolean,
     parse: (String) -> T, fetch: () -> String
@@ -51,9 +55,7 @@ internal fun <T> readCached(
     val raw = try { fetch() }
     catch (e: CancellationException) { throw e }
     catch (e: Exception) {
-        val transient = (e is IOException && e !is javax.net.ssl.SSLException && e !is java.net.ProtocolException) ||
-            (e is ApiFailure && (e.status in listOf(408,420,429) || e.status in 500..599))
-        if (cached != null && transient) return CachedValue(cached, true, true)
+        if (cached != null && isTemporaryReadFailure(e)) return CachedValue(cached, true, true)
         throw e
     }
     val value = parse(raw)

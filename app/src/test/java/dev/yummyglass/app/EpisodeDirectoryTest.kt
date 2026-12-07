@@ -4,6 +4,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class EpisodeDirectoryTest {
+    @Test fun sortsNumbersNumericallyWhenIndexesAreUnrelatedToEpisodeNumbers() {
+        val episodes = parseEpisodeDirectory("""{"response":[
+            {"video_id":1,"number":"59","index":100}, {"video_id":2,"number":"6","index":200},
+            {"video_id":3,"number":"61","index":300}, {"video_id":4,"number":"10","index":20},
+            {"video_id":5,"number":"2","index":900}, {"video_id":6,"number":"1","index":500}
+        ]}""")
+        assertEquals(listOf("1", "2", "6", "10", "59", "61"), episodes.map { it.number })
+    }
     @Test fun groupsAlternativeDubsByEpisodeAndOrdersByIndex() {
         val episodes = parseEpisodeDirectory("""{"response":[
             {"video_id":21,"number":"2","index":2,"iframe_url":"https://player.example/2","data":{"dubbing":"Studio B","player":"Provider B"}},

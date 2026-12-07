@@ -39,6 +39,12 @@ class LibraryAndDiscoveryTest {
     @Test fun defaultFiltersPreserveSearchContract() {
         assertEquals(catalogUrl("hello", 30), discoveryUrl("hello", 30, DiscoveryFilter()))
     }
+    @Test fun yearSortExcludesFutureYearsUnlessAUserRequestsThem() {
+        val current = java.time.Year.now().value
+        assertTrue(discoveryUrl("", 0, DiscoveryFilter(sort = "year")).contains("to_year=$current"))
+        assertFalse(discoveryUrl("", 0, DiscoveryFilter(status = "announcement", sort = "year")).contains("to_year="))
+        assertTrue(discoveryUrl("", 0, DiscoveryFilter(year = current + 1, sort = "year")).contains("to_year=${current + 1}"))
+    }
     @Test fun schedulePreservesUnknownDatesAndSortsKnownDates() {
         val items = parseSchedule("""{"response":[{"anime_id":1,"title":"Unknown","episodes":{"next_date":0}},{"anime_id":2,"title":"Later","episodes":{"next_date":2000000000,"aired":4}},{"anime_id":3,"title":"Soon","episodes":{"next_date":1900000000}}]}""")
         assertEquals(listOf("3","2","1"), items.map { it.anime.id })

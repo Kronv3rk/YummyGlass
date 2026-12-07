@@ -20,6 +20,7 @@ import androidx.media3.exoplayer.offline.DownloadManager
 import androidx.media3.exoplayer.offline.DownloadNotificationHelper
 import androidx.media3.exoplayer.offline.DownloadRequest
 import androidx.media3.exoplayer.offline.DownloadService
+import androidx.media3.exoplayer.scheduler.PlatformScheduler
 import androidx.media3.exoplayer.scheduler.Requirements
 import androidx.media3.exoplayer.scheduler.Scheduler
 import java.io.File
@@ -111,11 +112,15 @@ class YummyDownloadService : DownloadService(
     "media_downloads", R.string.download_channel_name, 0
 ) {
     override fun getDownloadManager(): DownloadManager = OfflineMedia.manager(this)
-    override fun getScheduler(): Scheduler? = null
+    override fun getScheduler(): Scheduler = PlatformScheduler(this, DOWNLOAD_RESTART_JOB_ID)
     override fun getForegroundNotification(downloads: List<Download>, notMetRequirements: Int): Notification {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         return DownloadNotificationHelper(this, "media_downloads").buildProgressNotification(
             this, android.R.drawable.stat_sys_download, open, null, downloads, notMetRequirements)
+    }
+
+    private companion object {
+        const val DOWNLOAD_RESTART_JOB_ID = 1002
     }
 }

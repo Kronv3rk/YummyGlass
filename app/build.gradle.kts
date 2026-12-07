@@ -11,6 +11,8 @@ android {
     defaultConfig {
         applicationId = "dev.yummyglass.app"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        testInstrumentationRunnerArguments["notAnnotation"] = if (applicationToken.isBlank())
+            "dev.yummyglass.app.RequiresExternalSetup" else "dev.yummyglass.app.ManualInstrumentedTest"
         minSdk = 26
         targetSdk = 36
         buildConfigField("String", "YUMMY_APPLICATION_TOKEN", "\"" + applicationToken + "\"")
@@ -26,6 +28,13 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+        }
+        create("alpha") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".alpha"
+            versionNameSuffix = "-alpha.1"
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
         }
         create("optimized") {
             initWith(getByName("release"))
@@ -68,6 +77,6 @@ val verifyReleaseConfiguration by tasks.registering {
     }
 }
 
-tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+tasks.matching { it.name == "preReleaseBuild" || it.name == "preAlphaBuild" }.configureEach {
     dependsOn(verifyReleaseConfiguration)
 }
