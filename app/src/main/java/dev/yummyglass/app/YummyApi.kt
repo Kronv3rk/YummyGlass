@@ -9,6 +9,7 @@ import kotlinx.serialization.json.*
 
 private const val BASE = "https://api.yani.tv"
 private const val MAX_RESPONSE = 4 * 1024 * 1024
+private fun officialConnection(uri: URI): HttpURLConnection = uri.toURL().openConnection() as HttpURLConnection
 
 internal fun catalogUrl(query: String, offset: Int = 0): String {
     require(offset >= 0)
@@ -66,9 +67,13 @@ internal fun parseDetail(json: String): Anime {
 
 class ApiFailure(val status: Int) : Exception("HTTP $status")
 
-class YummyApi private constructor(private val token: String, private val cache: ResponseCache?) {
-    constructor(token: String) : this(token, null)
-    internal constructor(token: String, directory: java.io.File) : this(token, DiskResponseCache(directory))
+class YummyApi internal constructor(
+    private val token: String,
+    private val cache: ResponseCache?,
+    private val openConnection: (URI) -> HttpURLConnection
+) {
+    constructor(token: String) : this(token, null, ::officialConnection)
+    internal constructor(token: String, directory: java.io.File) : this(token, DiskResponseCache(directory), ::officialConnection)
     init { require(token.isNotBlank() && token.none { it.isISOControl() }) }
 
     private fun <T> publicRead(url: String, policy: CachePolicy, force: Boolean, parse: (String) -> T): CachedValue<T> {
@@ -84,7 +89,9 @@ class YummyApi private constructor(private val token: String, private val cache:
 
     internal suspend fun detail(id: String, force: Boolean = false): CachedValue<Anime> = withContext(Dispatchers.IO) {
         require(id.matches(Regex("[1-9][0-9]{0,9}")))
-        publicRead("$BASE/anime/$id", CachePolicy(900_000, 604_800_000), force, ::parseDetail)
+        publicRead("$BASE/anime/$id", CachePolicy(900_000, 604_800_000), force) { raw ->
+            parseDetail(raw).also { require(it.id == id) { "Unexpected anime ID" } }
+        }
     }
 
     internal suspend fun episodes(id: String): List<Episode> = withContext(Dispatchers.IO) {
@@ -129,7 +136,7 @@ class YummyApi private constructor(private val token: String, private val cache:
     private fun request(url: String, access: String? = null, body: String? = null, method: String = "POST"): String {
         val uri = URI.create(url)
         require(uri.scheme == "https" && uri.host == "api.yani.tv" && uri.userInfo == null && uri.port == -1)
-        val connection = URI.create(url).toURL().openConnection() as HttpURLConnection
+        val connection = openConnection(uri)
         try {
             connection.instanceFollowRedirects = false
             connection.connectTimeout = 12_000
