@@ -144,4 +144,53 @@ class ApiTransportTest {
         assertTrue(request.closed)
     }
 
+
+    private val session = AccountSession("fixture-session", AccountProfile(42, "Test"), 1000)
+    private fun profile(id: Int = 42) = """{"response":{"id":$id,"nickname":"Test"}}"""
+    private fun serverList(href: String) = """{"response":[{"anime_id":1,"title":"Test","user":{"list":{"list":{"href":"$href"}}}}]}"""
+    private fun candidate() = StatusCandidate(LibraryEntry(Anime("1", "Test"), WatchStatus.COMPLETED), WatchStatus.WATCHING)
+
+    @Test fun confirmedStatusUsesProfileAndFreshListBeforePut() = runBlocking {
+        reply(profile())
+        reply(serverList("watch_now"))
+        reply("""{"response":{"success":true,"list":{"id":2}}}""")
+        api().updateStatus(session, candidate())
+        assertEquals(listOf("GET","GET","PUT"), requests.map { it.requestMethod })
+        assertEquals(listOf("/profile","/users/42/lists","/anime/1/list"), requests.map { it.url.path })
+        assertEquals("""{"list":2}""", requests.last().sent.toString("UTF-8"))
+        assertTrue(requests.all { it.getRequestProperty("Authorization") == "Yummy fixture-session" && it.closed })
+    }
+
+    @Test fun conflictingServerStatusPreventsPut() = runBlocking {
+        reply(profile())
+        reply(serverList("postpone"))
+        try { api().updateStatus(session, candidate()); fail("Stale status accepted") }
+        catch (_: StaleStatusException) {}
+        assertEquals(listOf("GET","GET"), requests.map { it.requestMethod })
+    }
+
+    @Test fun wrongAccountPreventsListAndPut() = runBlocking {
+        reply(profile(43))
+        try { api().updateStatus(session, candidate()); fail("Wrong profile accepted") }
+        catch (_: IllegalArgumentException) {}
+        assertEquals(listOf("/profile"), requests.map { it.url.path })
+    }
+
+    @Test fun refreshRejectsChangedAccount() = runBlocking {
+        reply("""{"response":{"token":"fixture-renewed"}}""")
+        reply(profile(43))
+        try { api().refresh(session); fail("Wrong profile accepted") }
+        catch (_: IllegalArgumentException) {}
+        assertEquals("Yummy fixture-session", requests[0].getRequestProperty("Authorization"))
+        assertEquals("Yummy fixture-renewed", requests[1].getRequestProperty("Authorization"))
+    }
+
+    @Test fun captchaStopsLoginWithoutRetryOrProfileRequest() = runBlocking {
+        reply("", 420)
+        try { api().login("test@example.invalid", "synthetic-password"); fail("Captcha accepted") }
+        catch (e: ApiFailure) { assertEquals(420, e.status) }
+        assertEquals(1, requests.size)
+        assertTrue(requests.single().closed)
+    }
+
 }

@@ -19,9 +19,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun AccountDialog(api: YummyApi?, local: LibraryState, onImport: (LibraryState) -> Boolean, onClose: () -> Unit) {
+internal fun AccountDialog(api: YummyApi?, local: LibraryState, onImport: (LibraryState) -> Boolean, onClose: () -> Unit, sessionVault: SessionVault? = null) {
     val context = LocalContext.current
-    val vault = remember { SessionVault(context) }
+    val vault = remember(sessionVault) { sessionVault ?: SessionVault(context) }
     val scope = rememberCoroutineScope()
     var session by remember { mutableStateOf<AccountSession?>(null) }
     var email by remember { mutableStateOf("") }
@@ -39,13 +39,21 @@ internal fun AccountDialog(api: YummyApi?, local: LibraryState, onImport: (Libra
         if (busy) return
         busy = true
         message = null
+        remote = null; chosen = null; confirmUpload = null
         scope.launch {
             try { block() }
             catch (e: CancellationException) { throw e }
             catch (_: StaleStatusException) { message = "Статус на сервере изменился. Получите списки заново." }
             catch (e: ApiFailure) {
+                if (e.status == 401 && session != null) {
+                    session = null
+                    try { withContext(Dispatchers.IO) { vault.clear() } }
+                    catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { broken = true }
+                }
                 message = when (e.status) {
-                    400, 401, 403, 422 -> "Запрос отклонён. Проверьте данные входа; сервис может требовать hCaptcha."
+                    401 -> "Сессия недействительна или данные входа неверны. Войдите заново."
+                    400, 403, 422 -> "Запрос отклонён. Проверьте данные входа; сервис может требовать hCaptcha."
                     420 -> "Сервис запросил hCaptcha. В приложении её прохождение пока не поддерживается."
                     429 -> "Достигнут лимит запросов. Повторите позже."
                     else -> "Сервис недоступен (HTTP ${e.status})."
@@ -182,7 +190,7 @@ internal fun AccountDialog(api: YummyApi?, local: LibraryState, onImport: (Libra
                 TextButton(onClick = {
                     confirmUpload = null
                     val current = session
-                    if (api != null && current != null) runAction {
+                    if (api != null && current != null && candidate in statusCandidates(local, remote.orEmpty())) runAction {
                         remote = null
                         chosen = null
                         val active = if (refreshDue(current.refreshedAt, System.currentTimeMillis())) {

@@ -69,4 +69,19 @@ class AccountTest {
     @Test fun sessionToStringDoesNotRevealToken() {
         assertFalse(AccountSession("sample-token", AccountProfile(42,"Demo"), 1000).toString().contains("sample-token"))
     }
+
+    @Test fun conflictingDuplicateServerStatusIsRejected() {
+        assertThrows(IllegalArgumentException::class.java) {
+            parseServerLibrary("""{"response":[
+                {"anime_id":1,"title":"Test","user":{"list":{"list":{"href":"watch_now","id":0}}}},
+                {"anime_id":1,"title":"Test","user":{"list":{"list":{"href":"watched","id":2}}}}
+            ]}""")
+        }
+    }
+
+    @Test fun identicalDuplicateServerRowsAreDeduplicated() {
+        val row = """{"anime_id":1,"title":"Test","user":{"list":{"list":{"href":"watch_now","id":0}}}}"""
+        assertEquals(1, parseServerLibrary("""{"response":[$row,$row]}""").size)
+    }
+
 }

@@ -57,7 +57,7 @@ internal data class ServerLibraryEntry(val anime: Anime, val status: WatchStatus
 internal fun parseServerLibrary(raw: String): List<ServerLibraryEntry> {
     val items = (Json.parseToJsonElement(raw) as? JsonObject)?.get("response") as? JsonArray
         ?: throw IllegalArgumentException("Missing list")
-    return items.map { value ->
+    val parsed = items.map { value ->
         val item = value.jsonObject
         val list = ((item["user"] as? JsonObject)?.get("list") as? JsonObject)
         val status = when (((list?.get("list") as? JsonObject)?.get("href") as? JsonPrimitive)?.contentOrNull) {
@@ -69,7 +69,11 @@ internal fun parseServerLibrary(raw: String): List<ServerLibraryEntry> {
             else -> null
         }
         ServerLibraryEntry(mapAnime(item), status, (list?.get("is_fav") as? JsonPrimitive)?.booleanOrNull == true)
-    }.distinctBy { it.anime.id }
+    }
+    require(parsed.groupBy { it.anime.id }.values.all { rows ->
+        rows.map { it.status to it.favorite }.distinct().size == 1
+    }) { "Conflicting server library entries" }
+    return parsed.distinctBy { it.anime.id }
 }
 
 internal data class LibraryImport(val result: LibraryState, val added: Int, val conflicts: Int)
