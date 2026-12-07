@@ -18,6 +18,7 @@ import kotlinx.coroutines.withContext
 
 private data class DownloadSnapshot(val state: Int, val progress: Float, val bytes: Long)
 
+@UnstableApi
 private fun Int.toQueueStage(): QueueStage = when (this) {
     Download.STATE_QUEUED -> QueueStage.QUEUED
     Download.STATE_DOWNLOADING -> QueueStage.DOWNLOADING
