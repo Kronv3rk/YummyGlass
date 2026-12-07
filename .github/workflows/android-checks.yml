@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   verify:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
       - name: Checkout
@@ -27,6 +27,18 @@ jobs:
           distribution: temurin
           java-version: '17'
       - name: Android SDK
-        run: sdkmanager --install "platforms;android-37" "build-tools;36.0.0"
+        shell: bash
+        run: |
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$manager" ]]; then
+            echo "::error::Android SDK command-line tools unavailable at $manager"
+            exit 1
+          fi
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "$sdk/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          "$manager" --version
+          "$manager" --sdk_root="$sdk" --install "platforms;android-37.0" "build-tools;36.0.0"
+          test -f "$sdk/platforms/android-37.0/android.jar"
       - name: Unit tests, lint and APK
         run: ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest
