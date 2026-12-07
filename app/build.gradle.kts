@@ -14,8 +14,27 @@ android {
         minSdk = 26
         targetSdk = 36
         buildConfigField("String", "YUMMY_APPLICATION_TOKEN", "\"" + applicationToken + "\"")
+        buildConfigField("boolean", "DEMO_MEDIA", "false")
         versionCode = 9
         versionName = "0.9.0"
+    }
+    buildTypes {
+        debug {
+            buildConfigField("boolean", "DEMO_MEDIA", "true")
+        }
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+        }
+        create("optimized") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".optimized"
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
+            buildConfigField("String", "YUMMY_APPLICATION_TOKEN", "\"\"")
+            buildConfigField("boolean", "DEMO_MEDIA", "true")
+        }
     }
     buildFeatures { compose = true; buildConfig = true }
 }

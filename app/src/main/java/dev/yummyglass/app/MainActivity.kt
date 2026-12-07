@@ -37,6 +37,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -73,11 +75,12 @@ private fun YummyGlass() {
         val context = LocalContext.current
         val demo = BuildConfig.YUMMY_APPLICATION_TOKEN.isBlank()
         val store = remember(context, demo) { LibraryStore(context, demo) }
-        val loadedLibrary = remember(store) { runCatching { store.load() } }
-        var library by remember(store) { mutableStateOf(loadedLibrary.getOrDefault(LibraryState())) }
-        var libraryError by remember(store) { mutableStateOf(if (loadedLibrary.isFailure) "Не удалось прочитать библиотеку. Данные не перезаписаны." else null) }
+        var library by remember(store) { mutableStateOf(LibraryState()) }
+        var libraryLoaded by remember(store) { mutableStateOf(false) }
+        var libraryReadable by remember(store) { mutableStateOf(false) }
+        var libraryError by remember(store) { mutableStateOf<String?>(null) }
         fun updateLibrary(next: LibraryState): Boolean {
-            if (loadedLibrary.isFailure) return false
+            if (!libraryReadable) return false
             if (runCatching { store.save(next) }.getOrDefault(false)) {
                 library = next
                 libraryError = null
@@ -142,11 +145,24 @@ private fun YummyGlass() {
                 finally { episodesLoading = false }
             }
         }
+        LaunchedEffect(store) {
+            try {
+                library = withContext(Dispatchers.IO) { store.load() }
+                libraryReadable = true
+                selected?.let { updateLibrary(library.opened(it)) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                libraryError = "Не удалось прочитать библиотеку. Данные не перезаписаны."
+            } finally {
+                libraryLoaded = true
+            }
+        }
         fun openAnime(anime: Anime) {
             detail = null
             showEpisodes = false
             selected = anime
-            updateLibrary(library.opened(anime))
+            if (libraryReadable) updateLibrary(library.opened(anime))
         }
         fun navigate(target: AppSection) {
             selected = null; detail = null; showEpisodes = false
@@ -155,7 +171,12 @@ private fun YummyGlass() {
             if (target == AppSection.CATALOG) { query = ""; focusSearch = false }
             else focusSearch = target == AppSection.SEARCH
         }
-        val results = if (api == null) filterDemo(searchCatalog(sampleCatalog, query), filters) else paging.items
+        val results = remember(api, query, filters, paging) {
+            if (api == null) filterDemo(searchCatalog(sampleCatalog, query), filters) else paging.items
+        }
+        val recommended = remember(results, library, query, filters) {
+            if (query.isBlank() && filters == DiscoveryFilter()) recommendAnime(results, library) else emptyList()
+        }
         val background = if (dark) listOf(Color(0xFF101A30), Color(0xFF291F42), Color(0xFF0A1421))
             else listOf(Color(0xFFE5EFFF), Color(0xFFF4E7FA), Color(0xFFE7F4F7))
         BackHandler(enabled = selected != null || section != "catalog") {
@@ -178,7 +199,8 @@ private fun YummyGlass() {
                 } else if (current == null && section == "library") {
                     CompositionLocalProvider(LocalContentColor provides scheme.onBackground) {
                         libraryError?.let { Text(it, color = scheme.error) }
-                        LibraryScreen(library, dark, onOpen = ::openAnime, onBack = { navigate(AppSection.CATALOG) })
+                        if (!libraryLoaded) LinearProgressIndicator(Modifier.fillMaxWidth())
+                        else LibraryScreen(library, dark, onOpen = ::openAnime, onBack = { navigate(AppSection.CATALOG) })
                     }
                 } else if (current == null && section == "schedule") {
                     CompositionLocalProvider(LocalContentColor provides scheme.onBackground) {
@@ -190,7 +212,7 @@ private fun YummyGlass() {
                             Text("YummyGlass", fontSize = 14.sp, color = scheme.onBackground.copy(alpha = .7f))
                             Text("Каталог", fontSize = 34.sp, fontWeight = FontWeight.SemiBold, color = scheme.onBackground)
                         }
-                        TextButton(onClick = { settingsDialog = true }) {
+                        TextButton(enabled = libraryLoaded, onClick = { settingsDialog = true }) {
                             Text("Аккаунт")
                         }
                     }
@@ -236,7 +258,7 @@ private fun YummyGlass() {
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                             contentPadding = PaddingValues(bottom = 16.dp)
                         ) {
-                            val recommended = if (query.isBlank() && filters == DiscoveryFilter()) recommendAnime(results, library) else emptyList()
+
                             if (recommended.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
                                 Column {
                                     Text("Может понравиться", color = scheme.onBackground, fontWeight = FontWeight.SemiBold)
@@ -309,7 +331,8 @@ private fun YummyGlass() {
                         Spacer(Modifier.height(12.dp))
                         CompositionLocalProvider(LocalContentColor provides scheme.onBackground) {
                             libraryError?.let { Text(it, color = scheme.error) }
-                            LibraryControls(item, library.entries.firstOrNull { it.anime.id == item.id },
+                            if (!libraryLoaded) LinearProgressIndicator(Modifier.fillMaxWidth())
+                            else if (libraryReadable) LibraryControls(item, library.entries.firstOrNull { it.anime.id == item.id },
                                 onStatus = { updateLibrary(library.save(item, it)) },
                                 onProgress = { updateLibrary(library.progress(item.id, it)) },
                                 onRemove = { updateLibrary(library.remove(item.id)) })

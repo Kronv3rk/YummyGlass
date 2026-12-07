@@ -36,6 +36,6 @@ internal object PlaybackCatalog {
         StreamKind.PROGRESSIVE,
         true
     )
-    val assets: List<PlaybackAsset> get() = if (BuildConfig.DEBUG) listOf(sample) else emptyList()
+    val assets: List<PlaybackAsset> get() = if (BuildConfig.DEMO_MEDIA) listOf(sample) else emptyList()
     fun find(id: String?) = assets.firstOrNull { it.id == id }
 }

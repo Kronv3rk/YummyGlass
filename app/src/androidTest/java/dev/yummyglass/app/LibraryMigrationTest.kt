@@ -31,6 +31,25 @@ class LibraryMigrationTest {
         }
     }
 
+    @Test fun unchangedSnapshotDoesNotRewriteFile() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "library_test_" + System.nanoTime()
+        val file = File(context.noBackupFilesDir, "$name.json")
+        val store = LibraryStore(context, true, name)
+        val state = LibraryState().save(Anime("7", "Test"), WatchStatus.WATCHING)
+        try {
+            assertTrue(store.save(state))
+            assertTrue(file.setLastModified(1000000000L))
+            val timestamp = file.lastModified()
+            assertTrue(store.save(state.copy()))
+            assertEquals(timestamp, file.lastModified())
+            assertEquals(state, LibraryStore(context, true, name).load())
+        } finally {
+            android.util.AtomicFile(file).delete()
+            context.deleteSharedPreferences(name)
+        }
+    }
+
     @Test fun malformedLegacyDataIsNotSilentlyOverwritten() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val name = "library_test_" + System.nanoTime()
