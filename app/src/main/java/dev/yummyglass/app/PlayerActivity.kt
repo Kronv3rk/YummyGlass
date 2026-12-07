@@ -29,12 +29,16 @@ class PlayerActivity : ComponentActivity() {
     private lateinit var playerView: PlayerView
     private var asset: PlaybackAsset? = null
     private var offlineOnly = false
+    private var checkpoint: PlaybackCheckpoint? = null
+    private var resumePlayback = true
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         asset = PlaybackCatalog.find(intent.getStringExtra("asset"))
         offlineOnly = intent.getBooleanExtra("offline", false)
-        if (asset == null) { finish(); return }
+        val media = asset ?: run { finish(); return }
+        checkpoint = PlaybackCheckpoint(OfflineMedia.position(this, media.id))
+        resumePlayback = savedInstanceState?.getBoolean("resumePlayback", true) ?: true
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         playerView = PlayerView(this).apply { useController = true; controllerShowTimeoutMs = 3000; setBackgroundColor(Color.BLACK); setShutterBackgroundColor(Color.BLACK) }
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
@@ -87,21 +91,39 @@ class PlayerActivity : ComponentActivity() {
                 p.setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
                 p.setHandleAudioBecomingNoisy(true)
                 p.addListener(object : Player.Listener {
+                    override fun onPlaybackStateChanged(playbackState: Int) {
+                        if (playbackState == Player.STATE_READY || playbackState == Player.STATE_ENDED) persist()
+                    }
                     override fun onPlayerError(error: PlaybackException) {
                         Toast.makeText(this@PlayerActivity, "Не удалось воспроизвести видео", Toast.LENGTH_LONG).show()
                     }
                 })
                 p.setMediaItem(item)
-                p.seekTo(OfflineMedia.position(this, media.id))
+                p.seekTo(checkpoint?.positionMs ?: 0L)
                 p.prepare()
-                p.playWhenReady = true
+                p.playWhenReady = resumePlayback
             }
     }
 
+    override fun onResume() {
+        super.onResume()
+        player?.playWhenReady = resumePlayback
+    }
+
     override fun onPause() {
-        player?.pause()
-        persist()
+        player?.let {
+            resumePlayback = it.playWhenReady
+            persist()
+            it.pause()
+        }
         super.onPause()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("resumePlayback", if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+            player?.playWhenReady ?: resumePlayback
+        } else resumePlayback)
+        super.onSaveInstanceState(outState)
     }
 
     override fun onStop() {
@@ -115,7 +137,10 @@ class PlayerActivity : ComponentActivity() {
     private fun persist() {
         val p = player ?: return
         val media = asset ?: return
-        OfflineMedia.savePosition(this, media.id, p.currentPosition, p.duration)
+        val state = checkpoint ?: return
+        state.capture(p.currentPosition, p.duration, p.playbackState == Player.STATE_READY,
+            p.playbackState == Player.STATE_ENDED)
+        OfflineMedia.savePosition(this, media.id, state.positionMs, 0L)
     }
 
     companion object {
