@@ -51,7 +51,8 @@ internal fun <T> readCached(
     val raw = try { fetch() }
     catch (e: CancellationException) { throw e }
     catch (e: Exception) {
-        val transient = e is IOException || (e is ApiFailure && (e.status in listOf(408,420,429) || e.status in 500..599))
+        val transient = (e is IOException && e !is javax.net.ssl.SSLException && e !is java.net.ProtocolException) ||
+            (e is ApiFailure && (e.status in listOf(408,420,429) || e.status in 500..599))
         if (cached != null && transient) return CachedValue(cached, true, true)
         throw e
     }

@@ -33,6 +33,23 @@ class ReliabilityTest {
         assertTrue(read(300) { throw ApiFailure(420) }.stale)
         assertThrows(ApiFailure::class.java) { read(300) { throw ApiFailure(401) } }
     }
+    @Test fun certificateFailureIsNotHiddenByCache() {
+        read(100) { "7" }
+        assertThrows(javax.net.ssl.SSLHandshakeException::class.java) {
+            read(300) { throw javax.net.ssl.SSLHandshakeException("fixture") }
+        }
+        assertEquals(7, read(350) { throw IOException() }.value)
+    }
+    @Test fun cancellationDoesNotReturnStaleData() {
+        read(100) { "7" }
+        assertThrows(kotlinx.coroutines.CancellationException::class.java) {
+            read(300) { throw kotlinx.coroutines.CancellationException("fixture") }
+        }
+    }
+    @Test fun timeoutMayReturnStaleData() {
+        read(100) { "7" }
+        assertTrue(read(300) { throw java.net.SocketTimeoutException("fixture") }.stale)
+    }
     @Test fun invalidNetworkResponseDoesNotPoisonCache() {
         read(100) { "7" }
         assertThrows(NumberFormatException::class.java) { read(300) { "bad" } }
