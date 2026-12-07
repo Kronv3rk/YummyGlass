@@ -1,7 +1,7 @@
 package dev.yummyglass.app
 
 import android.content.Intent
-import android.net.Uri
+import androidx.core.net.toUri
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.*
 import androidx.compose.foundation.layout.*
@@ -56,11 +56,11 @@ internal fun EpisodeDirectoryScreen(
                             TextButton(onClick = {
                                 launchError = false
                                 try {
-                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                                    val intent = Intent(Intent.ACTION_VIEW, url.toUri())
                                         .addCategory(Intent.CATEGORY_BROWSABLE)
                                     context.startActivity(intent)
                                 } catch (_: Exception) { launchError = true }
-                            }) { Text("Открыть у источника · " + Uri.parse(url).host.orEmpty()) }
+                            }) { Text("Открыть у источника · " + url.toUri().host.orEmpty()) }
                         }
                     }
                 }

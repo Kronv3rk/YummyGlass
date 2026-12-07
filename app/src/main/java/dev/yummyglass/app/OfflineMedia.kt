@@ -4,7 +4,9 @@ import android.app.Notification
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
+import android.os.StatFs
+import androidx.core.net.toUri
+import androidx.core.content.edit
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
@@ -35,7 +37,7 @@ internal object OfflineMedia {
     fun wifiOnly(context: Context) = preferences(context).getBoolean("unmetered", true)
 
     fun setWifiOnly(context: Context, enabled: Boolean) {
-        preferences(context).edit().putBoolean("unmetered", enabled).apply()
+        preferences(context).edit { putBoolean("unmetered", enabled) }
         DownloadService.sendSetRequirements(context, YummyDownloadService::class.java,
             requirements(enabled), false)
     }
@@ -77,19 +79,19 @@ internal object OfflineMedia {
             StreamKind.DASH -> MimeTypes.APPLICATION_MPD
         }).build()
 
-    fun usableBytes(context: Context): Long = context.noBackupFilesDir.usableSpace
+    fun usableBytes(context: Context): Long = StatFs(context.noBackupFilesDir.absolutePath).availableBytes
 
     fun enqueue(context: Context, asset: PlaybackAsset) {
         require(asset.canDownload && PlaybackCatalog.find(asset.id) == asset)
         check(hasDownloadSpace(usableBytes(context))) { "Insufficient free space" }
-        val request = DownloadRequest.Builder(asset.id, Uri.parse(asset.url))
+        val request = DownloadRequest.Builder(asset.id, asset.url.toUri())
             .setMimeType(MimeTypes.VIDEO_MP4).build()
-        DownloadService.sendAddDownload(context, YummyDownloadService::class.java, request, false)
+        DownloadService.sendAddDownload(context, YummyDownloadService::class.java, request, true)
     }
 
     fun stop(context: Context, id: String, paused: Boolean) {
         DownloadService.sendSetStopReason(context, YummyDownloadService::class.java,
-            id, if (paused) 1 else Download.STOP_REASON_NONE, false)
+            id, if (paused) 1 else Download.STOP_REASON_NONE, !paused)
     }
 
     fun remove(context: Context, id: String) {
@@ -97,7 +99,7 @@ internal object OfflineMedia {
     }
 
     fun savePosition(context: Context, id: String, position: Long, duration: Long) {
-        preferences(context).edit().putLong("position:" + id, resumePosition(position, duration)).apply()
+        preferences(context).edit { putLong("position:" + id, resumePosition(position, duration)) }
     }
 
     fun position(context: Context, id: String) = preferences(context).getLong("position:" + id, 0)

@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.core.content.edit
 import kotlinx.serialization.json.*
 
 internal data class EpisodeReminder(val id: String, val title: String, val epochSeconds: Long)
@@ -38,6 +39,7 @@ internal object EpisodeReminders {
         }.getOrNull()
     }
 
+    @android.annotation.SuppressLint("UseKtx") // Confirm persistence before registering the alarm.
     fun schedule(context: Context, item: EpisodeReminder) {
         require(reminderEligible(item.epochSeconds, System.currentTimeMillis() / 1000))
         require(permitted(context))
@@ -47,14 +49,14 @@ internal object EpisodeReminders {
         try {
             alarm(context).set(AlarmManager.RTC_WAKEUP, item.epochSeconds * 1000, pending(context, item.id))
         } catch (e: Exception) {
-            prefs(context).edit().remove(item.id).commit()
+            prefs(context).edit { remove(item.id) }
             throw e
         }
     }
 
     fun cancel(context: Context, id: String) {
         alarm(context).cancel(pending(context, id))
-        prefs(context).edit().remove(id).apply()
+        prefs(context).edit { remove(id) }
     }
 
     fun restore(context: Context) {
@@ -62,7 +64,7 @@ internal object EpisodeReminders {
         for (id in prefs(context).all.keys) {
             val entry = get(context, id)
             if (entry == null || !reminderEligible(entry.epochSeconds, now) || !permitted(context)) {
-                prefs(context).edit().remove(id).apply()
+                prefs(context).edit { remove(id) }
             } else runCatching { schedule(context, entry) }
         }
     }
@@ -83,7 +85,7 @@ internal object EpisodeReminders {
                 .setContentIntent(open).setAutoCancel(true).build()
             manager.notify("episode", idNumber(id), note)
         }
-        prefs(context).edit().remove(id).apply()
+        prefs(context).edit { remove(id) }
     }
 }
 

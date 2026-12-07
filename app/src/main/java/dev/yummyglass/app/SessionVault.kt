@@ -69,11 +69,13 @@ internal class SessionVault(context: Context, namespace: String = "account_sessi
         return unsealSession(Base64.getDecoder().decode(raw), key(false))
     }
 
+    @android.annotation.SuppressLint("UseKtx") // A successful durable commit is required.
     fun save(session: AccountSession) {
         val sealed = Base64.getEncoder().encodeToString(sealSession(session, key(true)))
         check(preferences.edit().putString("sealed", sealed).commit())
     }
 
+    @android.annotation.SuppressLint("UseKtx") // Verify removal after destroying the key.
     fun clear() {
         // Destroy the key before clearing the encrypted preference.
         keys().deleteEntry(keyAlias)
