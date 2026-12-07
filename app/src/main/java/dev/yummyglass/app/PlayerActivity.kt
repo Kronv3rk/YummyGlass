@@ -28,6 +28,7 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.offline.Download
@@ -46,6 +47,7 @@ class PlayerActivity : ComponentActivity() {
     private lateinit var forwardButton: Button
     private lateinit var speedButton: Button
     private lateinit var fitButton: Button
+    private lateinit var tracksButton: Button
     private lateinit var seek: SeekBar
     private lateinit var time: TextView
     private lateinit var stateLabel: TextView
@@ -57,6 +59,7 @@ class PlayerActivity : ComponentActivity() {
     private var resumePlayback = true
     private var playbackSpeed = 1f
     private var zoomed = false
+    private var trackParameters: TrackSelectionParameters? = null
     private var scrubbing = false
     private var playbackFailed = false
     private var hideAt = Long.MAX_VALUE
@@ -114,12 +117,13 @@ class PlayerActivity : ComponentActivity() {
         asset = PlaybackCatalog.find(intent.getStringExtra("asset"))
         offlineOnly = intent.getBooleanExtra("offline", false)
         val media = asset ?: run { finish(); return }
-        val position = OfflineMedia.position(this, media.id)
+        val position = savedInstanceState?.getLong("position", OfflineMedia.position(this, media.id)) ?: OfflineMedia.position(this, media.id)
         checkpoint = PlaybackCheckpoint(position)
         saveGate = CheckpointSaveGate(5000, position)
         resumePlayback = savedInstanceState?.getBoolean("resumePlayback", true) ?: true
         playbackSpeed = savedInstanceState?.getFloat("speed", 1f) ?: 1f
         zoomed = savedInstanceState?.getBoolean("zoomed", false) ?: false
+        trackParameters = savedInstanceState?.getBundle("tracks")?.let(TrackSelectionParameters::fromBundle)
 
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         playerView = PlayerView(this).apply {
@@ -211,7 +215,7 @@ class PlayerActivity : ComponentActivity() {
                 setMargins(dp(3), dp(6), dp(3), dp(3))
             })
         }
-        controls.addView(transport, LinearLayout.LayoutParams(-1, -2))
+
         val options = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         speedButton = control(speedText(), "Скорость воспроизведения") {
             playbackSpeed = nextPlaybackSpeed(playbackSpeed)
@@ -221,10 +225,22 @@ class PlayerActivity : ComponentActivity() {
             zoomed = !zoomed
             playerView.resizeMode = if (zoomed) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
         }
-        listOf(speedButton, fitButton).forEach { button ->
+        tracksButton = control("Дорожки") { player?.let { PlayerTrackMenu.show(this, it) } }
+        listOf(speedButton, fitButton, tracksButton).forEach { button ->
             options.addView(button, LinearLayout.LayoutParams(0, dp(48), 1f).apply { setMargins(dp(3), dp(3), dp(3), 0) })
         }
-        controls.addView(options, LinearLayout.LayoutParams(-1, -2))
+        if (resources.configuration.screenWidthDp >= 600 && resources.configuration.screenHeightDp < 500) {
+            val actions = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(transport, LinearLayout.LayoutParams(0, -2, 1.15f))
+                addView(options, LinearLayout.LayoutParams(0, -2, 1f))
+            }
+            controls.addView(actions, LinearLayout.LayoutParams(-1, -2))
+        } else {
+            controls.addView(transport, LinearLayout.LayoutParams(-1, -2))
+            controls.addView(options, LinearLayout.LayoutParams(-1, -2))
+        }
         root.addView(controls, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply {
             setMargins(dp(12), 0, dp(12), dp(12))
         })
@@ -286,6 +302,7 @@ class PlayerActivity : ComponentActivity() {
         forwardButton.isEnabled = canSeek
         playButton.isEnabled = p != null && !playbackFailed
         speedButton.isEnabled = p != null && !playbackFailed
+        tracksButton.isEnabled = p?.currentTracks?.groups?.isNotEmpty() == true && !playbackFailed
         val playing = p?.playWhenReady == true && p.playbackState != Player.STATE_ENDED
         playButton.text = if (playing) "Пауза" else "Смотреть"
         playButton.contentDescription = if (playing) "Пауза" else "Смотреть"
@@ -359,6 +376,7 @@ class PlayerActivity : ComponentActivity() {
         })
         p.setMediaItem(item)
         p.seekTo(checkpoint?.positionMs ?: 0)
+        trackParameters?.let { p.trackSelectionParameters = it }
         p.setPlaybackSpeed(playbackSpeed)
         p.prepare()
         p.playWhenReady = resumePlayback
@@ -384,6 +402,9 @@ class PlayerActivity : ComponentActivity() {
         outState.putBoolean("resumePlayback", if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) && !playbackFailed) {
             player?.playWhenReady ?: resumePlayback
         } else resumePlayback)
+        persist(force = true)
+        outState.putLong("position", checkpoint?.positionMs ?: 0L)
+        (player?.trackSelectionParameters ?: trackParameters)?.let { outState.putBundle("tracks", it.toBundle()) }
         outState.putFloat("speed", playbackSpeed)
         outState.putBoolean("zoomed", zoomed)
         super.onSaveInstanceState(outState)
@@ -394,6 +415,7 @@ class PlayerActivity : ComponentActivity() {
         persist(force = true)
         if (::playerView.isInitialized) playerView.player = null
         val p = player
+        trackParameters = p?.trackSelectionParameters ?: trackParameters
         player = null
         p?.release()
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
