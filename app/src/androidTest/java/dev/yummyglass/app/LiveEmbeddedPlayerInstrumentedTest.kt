@@ -92,10 +92,15 @@ class LiveEmbeddedPlayerInstrumentedTest {
                         val other = choices.indexOfFirst { it.first != source.first }
                         instrumentation.runOnMainSync { spinner.setSelection(other) }
                         val switchDeadline = SystemClock.uptimeMillis() + 10_000
-                        var selectedUrl: String? = null
+                        var switched = false
                         while (SystemClock.uptimeMillis() < switchDeadline) {
-                            instrumentation.runOnMainSync { selectedUrl = web.url }
-                            if (selectedUrl == choices[other].first) return
+                            instrumentation.runOnMainSync {
+                                val replacement = descendants(activity.window.decorView).filterIsInstance<WebView>().singleOrNull()
+                                val expected = choices[other].first
+                                switched = replacement != null && replacement !== web &&
+                                    (replacement.originalUrl == expected || replacement.url == expected)
+                            }
+                            if (switched) return
                             SystemClock.sleep(200)
                         }
                         fail("Source selection did not load the chosen player")
