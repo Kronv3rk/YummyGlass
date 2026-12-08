@@ -176,7 +176,19 @@ class EmbeddedPlayerActivity : ComponentActivity() {
                 }
 
                 override fun onPageFinished(view: WebView, pageUrl: String) {
-                    if (player === view && session.loaded(requestId)) renderStatus()
+                    if (player !== view || session.state != EmbeddedLoadState.Loading) return
+                    if (java.net.URI(session.url).host.equals("kodikplayer.com", ignoreCase = true)) {
+                        view.evaluateJavascript(
+                            """Boolean(document.body && document.body.innerText.trim().replace(/\s+/g, ' ') === 'Извините, но данной страницы не существует')"""
+                        ) { missing ->
+                            if (player === view && session.state == EmbeddedLoadState.Loading) {
+                                val changed = if (missing == "true") {
+                                    session.failed(requestId, "Плеер источника недоступен. Выберите другую озвучку или повторите попытку.")
+                                } else session.loaded(requestId)
+                                if (changed) renderStatus()
+                            }
+                        }
+                    } else if (session.loaded(requestId)) renderStatus()
                 }
 
                 override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
