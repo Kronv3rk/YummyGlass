@@ -109,6 +109,38 @@ class EpisodeNavigationInstrumentedTest {
         }
     }
 
+    @Test fun removedRecentVideoRequiresExplicitChoiceOfAlternative() {
+        val episodes = listOf(Episode("61", 61.0, listOf(
+            VideoSource(610, "Студия A", "Aksor", "https://player.aksor.tv/fixture/61")
+        )))
+        val activity = instrumentation.startActivitySync(
+            Intent(instrumentation.targetContext, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        ) as MainActivity
+        try {
+            instrumentation.runOnMainSync {
+                activity.setContent {
+                    MaterialTheme {
+                        Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+                            EpisodeDirectoryScreen(episodes, false, null, false, {}, {},
+                                initialVideoId = 611L, initialEpisode = "61")
+                        }
+                    }
+                }
+            }
+            awaitNode("Серия 61")
+            val labels = descendants(instrumentation.uiAutomation.rootInActiveWindow)
+                .mapNotNull { it.text?.toString() }
+            assertFalse("Removed source must not be silently replaced", labels.contains("Смотреть в приложении"))
+            awaitNode("Выбранный источник недоступен")
+            click("Выбрать другой источник")
+            click("Студия A · Aksor")
+            assertNotNull(awaitNode("Смотреть в приложении"))
+        } finally {
+            instrumentation.runOnMainSync { activity.finish() }
+        }
+    }
+
     @Test fun nextEpisodeFromPlayerKeepsDubbingAndDoesNotSkipAnUnavailableMatch() {
         fun source(id: Long, number: Int, studio: String, provider: String, host: String) =
             VideoSource(id, studio, provider, "https://$host/fixture/$number")

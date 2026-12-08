@@ -52,6 +52,12 @@ internal fun EpisodeDirectoryScreen(
             "Не удалось открыть источник."
         }
     }
+    val requestedEpisode = remember(episodes, initialVideoId, initialEpisode) {
+        initialVideoId?.let { id ->
+            episodes.firstOrNull { episode -> episode.sources.any { it.id == id } }?.number
+                ?: episodes.firstOrNull { it.number == initialEpisode }?.number
+        }
+    }
     val listState = rememberLazyListState()
     var positioned by rememberSaveable(initialVideoId, initialEpisode) { mutableStateOf(false) }
     LaunchedEffect(episodes, loading, error) {
@@ -99,8 +105,8 @@ internal fun EpisodeDirectoryScreen(
                     Text("Серия ${episode.number}", fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(6.dp))
                     val sources = if (BuildConfig.EMBEDDED_PLAYBACK) embeddedSources(episode.sources) else emptyList()
-                    var chosenId by rememberSaveable(episode.number, initialVideoId) {
-                        mutableStateOf(episode.sources.firstOrNull { it.id == initialVideoId }?.id ?: sources.firstOrNull()?.id)
+                    var chosenId by rememberSaveable(episode.number, initialVideoId, initialEpisode) {
+                        mutableStateOf(if (episode.number == requestedEpisode) initialVideoId else sources.firstOrNull()?.id)
                     }
                     LaunchedEffect(nextSelectionId) {
                         val id = nextSelectionId
