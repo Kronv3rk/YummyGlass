@@ -36,8 +36,8 @@ class CatalogNavigationInstrumentedTest {
     }
 
     private fun click(label: String) {
-        await("Missing $label") { visible().any { it.text?.toString() == label } }
-        var node = visible().firstOrNull { it.text?.toString() == label }
+        await("Missing $label") { visible().any { !it.isEditable && it.text?.toString() == label } }
+        var node = visible().firstOrNull { !it.isEditable && it.text?.toString() == label }
         while (node != null) {
             if (node.isClickable && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return
             node = node.parent
