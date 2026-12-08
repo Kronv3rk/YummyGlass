@@ -26,6 +26,7 @@ internal object EpisodeReminders {
     fun permitted(context: Context): Boolean =
         (Build.VERSION.SDK_INT < 33 || context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
             && notificationManager(context).areNotificationsEnabled()
+            && notificationManager(context).getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
 
     private fun pending(context: Context, id: String): PendingIntent = PendingIntent.getBroadcast(
         context, idNumber(id), Intent(context, EpisodeReminderReceiver::class.java).setAction(ACTION).putExtra("id", id),
@@ -39,24 +40,32 @@ internal object EpisodeReminders {
         EpisodeReminder(id, obj.getValue("title").jsonPrimitive.content, obj.getValue("at").jsonPrimitive.long)
     }.getOrNull()
 
+    fun all(context: Context): List<EpisodeReminder> =
+        prefs(context).all.keys.mapNotNull { get(context, it) }.sortedBy { it.epochSeconds }
+
     @android.annotation.SuppressLint("UseKtx") // Confirm persistence before registering the alarm.
     fun schedule(context: Context, item: EpisodeReminder) {
         require(reminderEligible(item.epochSeconds, System.currentTimeMillis() / 1000))
         require(permitted(context))
         idNumber(item.id)
+        val preferences = prefs(context)
+        val previous = preferences.getString(item.id, null)
         val raw = buildJsonObject { put("title", item.title.take(200)); put("at", item.epochSeconds) }.toString()
-        check(prefs(context).edit().putString(item.id, raw).commit())
+        check(preferences.edit().putString(item.id, raw).commit())
         try {
             alarm(context).set(AlarmManager.RTC_WAKEUP, item.epochSeconds * 1000, pending(context, item.id))
         } catch (e: Exception) {
-            prefs(context).edit { remove(item.id) }
+            if (!preferences.edit().putString(item.id, previous).commit()) {
+                e.addSuppressed(IllegalStateException("Could not restore previous reminder"))
+            }
             throw e
         }
     }
 
+    @android.annotation.SuppressLint("UseKtx") // Confirm removal before reporting success.
     fun cancel(context: Context, id: String) {
         alarm(context).cancel(pending(context, id))
-        prefs(context).edit { remove(id) }
+        check(prefs(context).edit().remove(id).commit())
     }
 
     fun restore(context: Context) {
