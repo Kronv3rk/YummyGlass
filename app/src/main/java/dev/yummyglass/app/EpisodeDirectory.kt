@@ -34,6 +34,7 @@ internal fun parseEpisodeDirectory(json: String): List<Episode> {
             safePublicHttpsUrl(item.text("iframe_url"))
         ))
     }.distinctBy { it.source.id }
+    require(entries.isEmpty() || videos.isNotEmpty()) { "Invalid episode response" }
     return videos.groupBy { it.number }.map { (number, options) ->
         Episode(number, options.mapNotNull { it.index }.minOrNull(), options.map { it.source })
     }.sortedWith(compareBy<Episode> { it.number.toDoubleOrNull()?.takeIf(Double::isFinite) ?: Double.POSITIVE_INFINITY }

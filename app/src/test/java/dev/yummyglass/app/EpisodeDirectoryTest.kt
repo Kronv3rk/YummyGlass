@@ -53,6 +53,12 @@ class EpisodeDirectoryTest {
         }
     }
 
+    @Test fun entirelyMalformedResponseIsNotAnEmptyDirectory() {
+        assertThrows(IllegalArgumentException::class.java) {
+            parseEpisodeDirectory("""{"response":[{"number":"1"},{"video_id":2,"number":""},null]}""")
+        }
+    }
+
     @Test fun malformedEntriesDoNotBecomeInventedEpisodes() {
         val episodes = parseEpisodeDirectory("""{"response":[{"video_id":1},{"video_id":2,"number":""},{"number":"1"},{"video_id":3,"number":"3"}]}""")
         assertEquals(listOf("3"), episodes.map { it.number })
