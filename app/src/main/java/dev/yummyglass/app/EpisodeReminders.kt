@@ -32,12 +32,12 @@ internal object EpisodeReminders {
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
 
-    fun get(context: Context, id: String): EpisodeReminder? = prefs(context).getString(id, null)?.let { raw ->
-        runCatching {
-            val obj = Json.parseToJsonElement(raw).jsonObject
-            EpisodeReminder(id, obj.getValue("title").jsonPrimitive.content, obj.getValue("at").jsonPrimitive.long)
-        }.getOrNull()
-    }
+    fun get(context: Context, id: String): EpisodeReminder? = runCatching {
+        idNumber(id)
+        val raw = prefs(context).getString(id, null) ?: return null
+        val obj = Json.parseToJsonElement(raw).jsonObject
+        EpisodeReminder(id, obj.getValue("title").jsonPrimitive.content, obj.getValue("at").jsonPrimitive.long)
+    }.getOrNull()
 
     @android.annotation.SuppressLint("UseKtx") // Confirm persistence before registering the alarm.
     fun schedule(context: Context, item: EpisodeReminder) {
@@ -63,9 +63,12 @@ internal object EpisodeReminders {
         val now = System.currentTimeMillis() / 1000
         for (id in prefs(context).all.keys) {
             val entry = get(context, id)
-            if (entry == null || !reminderEligible(entry.epochSeconds, now) || !permitted(context)) {
-                prefs(context).edit { remove(id) }
-            } else runCatching { schedule(context, entry) }
+            when {
+                entry == null || !permitted(context) -> prefs(context).edit { remove(id) }
+                reminderEligible(entry.epochSeconds, now) -> runCatching { schedule(context, entry) }
+                entry.epochSeconds in (now - 24 * 3600)..now -> runCatching { deliver(context, id) }
+                else -> prefs(context).edit { remove(id) }
+            }
         }
     }
 
@@ -73,7 +76,7 @@ internal object EpisodeReminders {
         val entry = get(context, id) ?: return
         val now = System.currentTimeMillis() / 1000
         if (now < entry.epochSeconds) return
-        if (now - entry.epochSeconds <= 24 * 3600 && permitted(context)) {
+        if (entry.epochSeconds >= now - 24 * 3600 && permitted(context)) {
             val manager = notificationManager(context)
             manager.createNotificationChannel(NotificationChannel(CHANNEL, "Напоминания о сериях", NotificationManager.IMPORTANCE_DEFAULT))
             val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java),
