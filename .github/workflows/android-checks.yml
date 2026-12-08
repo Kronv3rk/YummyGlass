@@ -17,13 +17,8 @@ on:
         description: Build, install and check the personal alpha APK without publishing it
         type: boolean
         default: false
-      delivery_certificate:
-        description: Base64 public X.509 certificate for encrypted personal alpha delivery
-        type: string
-        required: false
-        default: ''
       persistent_signing:
-        description: Sign personal delivery with the configured permanent key
+        description: Verify installation with the configured permanent signing key
         type: boolean
         default: false
       live_player:
@@ -48,12 +43,11 @@ permissions:
   contents: read
 
 concurrency:
-  group: android-checks-${{ github.workflow }}-${{ github.ref }}${{ inputs.delivery_certificate && '-delivery' || inputs.alpha_smoke && '-alpha' || '' }}
+  group: android-checks-${{ github.workflow }}-${{ github.ref }}${{ (inputs.alpha_smoke || inputs.persistent_signing) && '-alpha' || '' }}
   cancel-in-progress: true
 
 jobs:
   verify:
-    if: github.event_name != 'workflow_dispatch' || inputs.delivery_certificate == ''
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
@@ -112,7 +106,7 @@ jobs:
           retention-days: 7
 
   instrumentation:
-    if: github.event_name == 'workflow_dispatch' && (inputs.instrumentation || inputs.live_catalog || inputs.live_player || inputs.alpha_smoke)
+    if: github.event_name == 'workflow_dispatch' && (inputs.instrumentation || inputs.live_catalog || inputs.live_player || inputs.alpha_smoke || inputs.persistent_signing)
     needs: verify
     runs-on: ubuntu-26.04
     timeout-minutes: 30
@@ -141,13 +135,27 @@ jobs:
           test -c /dev/kvm
           sudo chown "$(id -u):$(id -g)" /dev/kvm
           test -r /dev/kvm && test -w /dev/kvm
+      - name: Build personal alpha
+        if: inputs.alpha_smoke || inputs.persistent_signing
+        env:
+          YUMMY_APPLICATION_TOKEN: ${{ vars.YUMMY_APPLICATION_TOKEN }}
+        run: ./gradlew --no-daemon :app:assembleAlpha
+      - name: Sign with permanent key
+        if: inputs.persistent_signing
+        shell: bash
+        env:
+          YAMMI_SIGNING_KEYSTORE_B64: ${{ secrets.YAMMI_SIGNING_KEYSTORE_B64 }}
+          YAMMI_SIGNING_PASSWORD: ${{ secrets.YAMMI_SIGNING_PASSWORD }}
+          YAMMI_SIGNING_CERT_SHA256: ${{ vars.YAMMI_SIGNING_CERT_SHA256 }}
+        run: bash scripts/sign-personal-apk.sh app/build/outputs/apk/alpha/app-alpha.apk build/ci-alpha-signed/Yammi-alpha.apk
       - name: Instrumentation on Android 16
         shell: bash
         env:
           RUN_REGRESSION: ${{ inputs.instrumentation }}
           RUN_LIVE_CATALOG: ${{ inputs.live_catalog }}
           RUN_LIVE_PLAYER: ${{ inputs.live_player }}
-          RUN_ALPHA_SMOKE: ${{ inputs.alpha_smoke }}
+          RUN_ALPHA_SMOKE: ${{ inputs.alpha_smoke || inputs.persistent_signing }}
+          PERSISTENT_SIGNING: ${{ inputs.persistent_signing }}
           PLAYER_ANIME: ${{ inputs.player_anime }}
           PLAYER_HOST: ${{ inputs.player_host }}
           YUMMY_APPLICATION_TOKEN: ${{ vars.YUMMY_APPLICATION_TOKEN }}
@@ -237,8 +245,11 @@ jobs:
               echo '::error::Set the YUMMY_APPLICATION_TOKEN repository variable before running alpha checks.'
               exit 1
             fi
-            ./gradlew --no-daemon :app:assembleAlpha
-            apk=app/build/outputs/apk/alpha/app-alpha.apk
+            if [[ "$PERSISTENT_SIGNING" == true ]]; then
+              apk=build/ci-alpha-signed/Yammi-alpha.apk
+            else
+              apk=app/build/outputs/apk/alpha/app-alpha.apk
+            fi
             sdk="$ANDROID_HOME/build-tools/36.0.0"
             test -s "$apk"
             "$sdk/apksigner" verify --verbose --print-certs "$apk" > "$RUNNER_TEMP/alpha-signature.txt"
@@ -253,73 +264,3 @@ jobs:
             adb install -r "$apk"
             python3 scripts/alpha-smoke.py
           fi
-
-  alpha_delivery:
-    if: github.event_name == 'workflow_dispatch' && inputs.delivery_certificate != ''
-    runs-on: ubuntu-26.04
-    timeout-minutes: 20
-    steps:
-      - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          persist-credentials: false
-      - name: JDK 17
-        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
-        with:
-          distribution: temurin
-          java-version: '17'
-      - name: Android SDK
-        shell: bash
-        run: |
-          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          "$sdk/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk" --install "platforms;android-37.0" "build-tools;36.0.0"
-          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
-      - name: Build personal alpha
-        shell: bash
-        env:
-          YUMMY_APPLICATION_TOKEN: ${{ vars.YUMMY_APPLICATION_TOKEN }}
-        run: |
-          set -euo pipefail
-          test -n "$YUMMY_APPLICATION_TOKEN"
-          ./gradlew --no-daemon :app:assembleAlpha
-      - name: Sign with permanent key
-        if: inputs.persistent_signing
-        shell: bash
-        env:
-          YAMMI_SIGNING_KEYSTORE_B64: ${{ secrets.YAMMI_SIGNING_KEYSTORE_B64 }}
-          YAMMI_SIGNING_PASSWORD: ${{ secrets.YAMMI_SIGNING_PASSWORD }}
-          YAMMI_SIGNING_CERT_SHA256: ${{ vars.YAMMI_SIGNING_CERT_SHA256 }}
-        run: bash scripts/sign-personal-apk.sh app/build/outputs/apk/alpha/app-alpha.apk build/ci-alpha-signed/Yammi-alpha.apk
-      - name: Verify and encrypt personal alpha
-        shell: bash
-        env:
-          DELIVERY_CERTIFICATE: ${{ inputs.delivery_certificate }}
-          PERSISTENT_SIGNING: ${{ inputs.persistent_signing }}
-        run: |
-          set -euo pipefail
-          cert="$RUNNER_TEMP/alpha-recipient.pem"
-          printf '%s' "$DELIVERY_CERTIFICATE" | base64 --decode > "$cert"
-          openssl x509 -in "$cert" -noout -checkend 0
-          if [[ "$PERSISTENT_SIGNING" == true ]]; then
-            apk=build/ci-alpha-signed/Yammi-alpha.apk
-          else
-            apk=app/build/outputs/apk/alpha/app-alpha.apk
-          fi
-          sdk="$ANDROID_HOME/build-tools/36.0.0"
-          test -s "$apk"
-          "$sdk/apksigner" verify --verbose --print-certs "$apk" > "$RUNNER_TEMP/alpha-signature.txt"
-          grep -Eq '^Verified using v[23].*scheme.*: true$' "$RUNNER_TEMP/alpha-signature.txt"
-          "$sdk/aapt2" dump badging "$apk" > "$RUNNER_TEMP/alpha-package.txt"
-          grep -Fq "package: name='dev.yummyglass.app.alpha' versionCode='11' versionName='0.9.0-alpha.3'" "$RUNNER_TEMP/alpha-package.txt"
-          if grep -q '^application-debuggable' "$RUNNER_TEMP/alpha-package.txt"; then exit 1; fi
-          mkdir -p build/ci-alpha-encrypted
-          sha256sum "$apk" | cut -d ' ' -f1 > build/ci-alpha-encrypted/SHA256
-          openssl cms -encrypt -binary -aes-256-gcm -in "$apk" -outform DER -out build/ci-alpha-encrypted/Yammi-alpha.apk.cms "$cert"
-          test -s build/ci-alpha-encrypted/Yammi-alpha.apk.cms
-      - name: Store encrypted alpha only
-        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
-        with:
-          name: Yammi-alpha-encrypted-${{ github.sha }}
-          path: build/ci-alpha-encrypted/
-          if-no-files-found: error
-          retention-days: 1
