@@ -12,11 +12,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.offline.Download
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 private data class DownloadSnapshot(val state: Int, val progress: Float, val bytes: Long)
+private data class ConfirmedQueueBatch(val action: QueueAction, val assets: List<PlaybackAsset>)
 
 @UnstableApi
 private fun Int.toQueueStage(): QueueStage = when (this) {
@@ -38,7 +41,9 @@ internal fun DownloadsScreen(dark: Boolean, onBack: () -> Unit) {
     var downloads by remember { mutableStateOf<Map<String, DownloadSnapshot>>(emptyMap()) }
     var initialized by remember { mutableStateOf(false) }
     var freeBytes by remember { mutableLongStateOf(-1L) }
-    var batch by remember { mutableStateOf<QueueAction?>(null) }
+    var batch by remember { mutableStateOf<ConfirmedQueueBatch?>(null) }
+    val scope = rememberCoroutineScope()
+    var dispatching by remember { mutableStateOf(false) }
     var wifiOnly by remember { mutableStateOf(OfflineMedia.wifiOnly(context)) }
     var message by remember { mutableStateOf<String?>(null) }
     var deleting by remember { mutableStateOf<PlaybackAsset?>(null) }
@@ -48,14 +53,42 @@ internal fun DownloadsScreen(dark: Boolean, onBack: () -> Unit) {
         catch (_: Exception) { message = "Не удалось выполнить операцию." }
     }
 
+    fun submit(operation: QueueAction, candidates: List<PlaybackAsset>) {
+        if (dispatching) return
+        dispatching = true
+        scope.launch {
+            try {
+                val result = dispatchQueueActions(candidates, operation, readStage = { asset ->
+                    check(manager.isInitialized)
+                    val saved = withContext(Dispatchers.IO) { manager.downloadIndex.getDownload(asset.id) }
+                    (manager.currentDownloads.firstOrNull { it.request.id == asset.id } ?: saved)?.state?.toQueueStage()
+                }, dispatch = { asset ->
+                    when (operation) {
+                        QueueAction.ADD -> OfflineMedia.enqueue(context, asset)
+                        QueueAction.PAUSE -> OfflineMedia.stop(context, asset.id, true)
+                        QueueAction.RESUME -> OfflineMedia.stop(context, asset.id, false)
+                    }
+                })
+                message = "Команд отправлено: ${result.sent}. Пропущено: ${result.skipped}. Ошибок: ${result.failed}."
+            } finally {
+                dispatching = false
+            }
+        }
+    }
+
     LaunchedEffect(manager) {
         while (true) {
             val current = manager.currentDownloads.associateBy { it.request.id }
             val saved = withContext(Dispatchers.IO) {
                 PlaybackCatalog.assets.mapNotNull { asset ->
-                    val download = current[asset.id] ?: runCatching { manager.downloadIndex.getDownload(asset.id) }.getOrNull()
-                    download?.let { asset.id to DownloadSnapshot(it.state, it.percentDownloaded,
-                        it.bytesDownloaded) }
+                    try {
+                        val download = current[asset.id] ?: manager.downloadIndex.getDownload(asset.id)
+                        download?.let { asset.id to DownloadSnapshot(it.state, it.percentDownloaded, it.bytesDownloaded) }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        asset.id to DownloadSnapshot(-1, -1f, 0L)
+                    }
                 }.toMap()
             }
             downloads = saved
@@ -88,11 +121,11 @@ internal fun DownloadsScreen(dark: Boolean, onBack: () -> Unit) {
     val resume = queueTargets(queue, QueueAction.RESUME)
     if (initialized && PlaybackCatalog.assets.isNotEmpty()) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            TextButton(enabled = add.isNotEmpty() && hasDownloadSpace(freeBytes),
-                onClick = { batch = QueueAction.ADD }, modifier = Modifier.weight(1f)) { Text("Скачать доступные") }
-            TextButton(enabled = pause.isNotEmpty(), onClick = { batch = QueueAction.PAUSE },
+            TextButton(enabled = !dispatching && add.isNotEmpty() && hasDownloadSpace(freeBytes),
+                onClick = { batch = ConfirmedQueueBatch(QueueAction.ADD, add) }, modifier = Modifier.weight(1f)) { Text("Скачать доступные") }
+            TextButton(enabled = !dispatching && pause.isNotEmpty(), onClick = { batch = ConfirmedQueueBatch(QueueAction.PAUSE, pause) },
                 modifier = Modifier.weight(1f)) { Text("Пауза всем") }
-            TextButton(enabled = resume.isNotEmpty(), onClick = { batch = QueueAction.RESUME },
+            TextButton(enabled = !dispatching && resume.isNotEmpty(), onClick = { batch = ConfirmedQueueBatch(QueueAction.RESUME, resume) },
                 modifier = Modifier.weight(1f)) { Text("Продолжить все") }
         }
         if (!hasDownloadSpace(freeBytes)) Text("Для новых загрузок нужно не менее 128 МиБ свободного места.",
@@ -122,7 +155,8 @@ internal fun DownloadsScreen(dark: Boolean, onBack: () -> Unit) {
                         Download.STATE_QUEUED -> "В очереди"
                         Download.STATE_FAILED -> "Ошибка загрузки"
                         Download.STATE_REMOVING, Download.STATE_RESTARTING -> "Обработка"
-                        else -> "Не загружено"
+                        null -> "Не загружено"
+                        else -> "Не удалось определить состояние загрузки"
                     }
                     Text(status)
                     if (state != null) {
@@ -139,24 +173,25 @@ internal fun DownloadsScreen(dark: Boolean, onBack: () -> Unit) {
                         TextButton(onClick = { PlayerActivity.open(context, asset, false) }) { Text("Смотреть онлайн") }
                     }
                     when (state?.state) {
-                        null, Download.STATE_FAILED -> Button(onClick = { action { OfflineMedia.enqueue(context, asset) } },
-                            enabled = initialized && asset.canDownload && hasDownloadSpace(freeBytes), modifier = Modifier.fillMaxWidth()) { Text("Скачать") }
-                        Download.STATE_DOWNLOADING, Download.STATE_QUEUED -> TextButton(onClick = {
-                            action { OfflineMedia.stop(context, asset.id, true) }
+                        null, Download.STATE_FAILED -> Button(onClick = { submit(QueueAction.ADD, listOf(asset)) },
+                            enabled = initialized && !dispatching && asset.canDownload && hasDownloadSpace(freeBytes), modifier = Modifier.fillMaxWidth()) { Text("Скачать") }
+                        Download.STATE_DOWNLOADING, Download.STATE_QUEUED -> TextButton(enabled = !dispatching, onClick = {
+                            submit(QueueAction.PAUSE, listOf(asset))
                         }) { Text("Приостановить") }
-                        Download.STATE_STOPPED -> TextButton(onClick = {
-                            action { OfflineMedia.stop(context, asset.id, false) }
+                        Download.STATE_STOPPED -> TextButton(enabled = !dispatching, onClick = {
+                            submit(QueueAction.RESUME, listOf(asset))
                         }) { Text("Продолжить") }
                     }
-                    if (state != null && state.state != Download.STATE_REMOVING) {
-                        TextButton(onClick = { deleting = asset }) { Text("Удалить загрузку") }
+                    if (state != null && state.state.toQueueStage() !in setOf(QueueStage.REMOVING, QueueStage.UNKNOWN)) {
+                        TextButton(enabled = !dispatching, onClick = { deleting = asset }) { Text("Удалить загрузку") }
                     }
                 }
             }
         }
     }
-    batch?.let { operation ->
-        val targets = queueTargets(queue, operation)
+    batch?.let { confirmed ->
+        val operation = confirmed.action
+        val targets = confirmed.assets
         AlertDialog(
             onDismissRequest = { batch = null },
             title = { Text(when (operation) {
@@ -166,20 +201,10 @@ internal fun DownloadsScreen(dark: Boolean, onBack: () -> Unit) {
             }) },
             text = { Text("Количество: ${targets.size}. Завершённые загрузки не изменятся.") },
             confirmButton = {
-                TextButton(enabled = targets.isNotEmpty() && (operation != QueueAction.ADD || hasDownloadSpace(freeBytes)),
+                TextButton(enabled = !dispatching && targets.isNotEmpty() && (operation != QueueAction.ADD || hasDownloadSpace(freeBytes)),
                     onClick = {
-                        var sent = 0
-                        targets.forEach { asset ->
-                            if (runCatching {
-                                when (operation) {
-                                    QueueAction.ADD -> OfflineMedia.enqueue(context, asset)
-                                    QueueAction.PAUSE -> OfflineMedia.stop(context, asset.id, true)
-                                    QueueAction.RESUME -> OfflineMedia.stop(context, asset.id, false)
-                                }
-                            }.isSuccess) sent++
-                        }
-                        message = "Передано команд: $sent из ${targets.size}."
                         batch = null
+                        submit(operation, targets)
                     }) { Text("Подтвердить") }
             },
             dismissButton = { TextButton(onClick = { batch = null }) { Text("Отмена") } }

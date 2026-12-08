@@ -1,5 +1,9 @@
 package dev.yummyglass.app
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+
 internal enum class QueueStage { QUEUED, DOWNLOADING, STOPPED, COMPLETED, FAILED, REMOVING, RESTARTING, UNKNOWN }
 internal enum class QueueAction { ADD, PAUSE, RESUME }
 internal data class QueueItem(val asset: PlaybackAsset, val stage: QueueStage?)
@@ -14,6 +18,41 @@ internal fun queueTargets(items: List<QueueItem>, action: QueueAction): List<Pla
         }
         item.asset.takeIf { allowed }
     }
+
+internal data class QueueDispatchResult(val sent: Int, val skipped: Int, val failed: Int)
+
+internal suspend fun dispatchQueueActions(
+    candidates: List<PlaybackAsset>,
+    action: QueueAction,
+    readStage: suspend (PlaybackAsset) -> QueueStage?,
+    dispatch: (PlaybackAsset) -> Unit
+): QueueDispatchResult {
+    var sent = 0
+    var skipped = 0
+    var failed = 0
+    for (group in candidates.groupBy { it.id }.values) {
+        currentCoroutineContext().ensureActive()
+        val asset = group.distinct().singleOrNull()
+        if (asset == null) {
+            skipped++
+            continue
+        }
+        try {
+            val stage = readStage(asset)
+            currentCoroutineContext().ensureActive()
+            if (queueTargets(listOf(QueueItem(asset, stage)), action).isEmpty()) skipped++
+            else {
+                dispatch(asset)
+                sent++
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            failed++
+        }
+    }
+    return QueueDispatchResult(sent, skipped, failed)
+}
 
 internal data class SeasonChoice(val provider: String, val dubbing: String, val quality: String)
 internal data class SeasonPlan(val assets: List<PlaybackAsset>, val unavailable: List<String>)

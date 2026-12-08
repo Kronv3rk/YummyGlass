@@ -55,6 +55,45 @@ class DownloadQueuePolicyTest {
         assertEquals(listOf("1","2"), plan.unavailable)
     }
 
+    @Test fun confirmedBatchSkipsCompletedAndReportsReadAndDispatchErrors() = kotlinx.coroutines.runBlocking {
+        val candidates = listOf(asset("completed"), asset("queued"), asset("read-error"), asset("send-error"))
+        val sent = mutableListOf<String>()
+        val result = dispatchQueueActions(candidates, QueueAction.PAUSE, readStage = { item ->
+            when (item.id) {
+                "completed" -> QueueStage.COMPLETED
+                "read-error" -> throw java.io.IOException("fixture")
+                else -> QueueStage.QUEUED
+            }
+        }, dispatch = { item ->
+            if (item.id == "send-error") error("fixture")
+            sent += item.id
+        })
+        assertEquals(listOf("queued"), sent)
+        assertEquals(QueueDispatchResult(1, 1, 2), result)
+    }
+
+    @Test fun unknownStateIsNotTreatedAsMissingAndDuplicateCandidatesAreNotRepeated() = kotlinx.coroutines.runBlocking {
+        val first = asset("new")
+        val sent = mutableListOf<String>()
+        val result = dispatchQueueActions(listOf(first, first, asset("unknown")), QueueAction.ADD,
+            readStage = { if (it.id == "unknown") QueueStage.UNKNOWN else null },
+            dispatch = { sent += it.id })
+        assertEquals(listOf("new"), sent)
+        assertEquals(QueueDispatchResult(1, 1, 0), result)
+    }
+
+    @Test fun cancelledBatchDoesNotSendRemainingCommands() {
+        val sent = mutableListOf<String>()
+        assertThrows(kotlinx.coroutines.CancellationException::class.java) {
+            kotlinx.coroutines.runBlocking {
+                dispatchQueueActions(listOf(asset("first"), asset("second")), QueueAction.ADD,
+                    readStage = { if (it.id == "first") throw kotlinx.coroutines.CancellationException("fixture") else null },
+                    dispatch = { sent += it.id })
+            }
+        }
+        assertTrue(sent.isEmpty())
+    }
+
     @Test fun insufficientFreeSpaceRejectsNewTransfer() {
         assertFalse(hasDownloadSpace(64L * 1024 * 1024))
         assertTrue(hasDownloadSpace(512L * 1024 * 1024))
