@@ -116,15 +116,42 @@ jobs:
           YUMMY_APPLICATION_TOKEN: ${{ vars.YUMMY_APPLICATION_TOKEN }}
         run: |
           set -euo pipefail
-          echo no | avdmanager create avd --name yummyglass_ci --package "system-images;android-36;google_apis;x86_64"
-          emulator -avd yummyglass_ci -port 5554 -no-window -no-audio -no-snapshot -gpu swiftshader -accel on > "$RUNNER_TEMP/emulator.log" 2>&1 &
-          trap 'adb -s emulator-5554 emu kill || true' EXIT
-          timeout 240 adb -s emulator-5554 wait-for-device
-          for i in {1..120}; do
-            if [[ "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]; then break; fi
+          printf 'no\n' | avdmanager create avd --name yummyglass_ci --package "system-images;android-36;google_apis;x86_64" --force
+          emulator -version
+          emulator -accel-check
+          adb start-server
+          emulator -avd yummyglass_ci -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel on -memory 3072 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          emulator_pid=$!
+          cleanup() {
+            rc=$?
+            trap - EXIT
+            if [[ "$rc" -ne 0 ]]; then
+              echo '::group::Emulator diagnostics'
+              adb devices -l || true
+              tail -n 150 "$RUNNER_TEMP/emulator.log" || true
+              echo '::endgroup::'
+            fi
+            adb -s emulator-5554 emu kill || true
+            kill "$emulator_pid" 2>/dev/null || true
+            exit "$rc"
+          }
+          trap cleanup EXIT
+          booted=false
+          for i in {1..150}; do
+            if ! kill -0 "$emulator_pid" 2>/dev/null; then
+              echo '::error::Android emulator exited during startup'
+              exit 1
+            fi
+            if [[ "$(timeout 8 adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == 1 ]]; then
+              booted=true
+              break
+            fi
             sleep 2
           done
-          test "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r')" = 1
+          if [[ "$booted" != true ]]; then
+            echo '::error::Android emulator did not finish booting'
+            exit 1
+          fi
           export ANDROID_SERIAL=emulator-5554
           if [[ "$RUN_REGRESSION" == true ]]; then
             YUMMY_APPLICATION_TOKEN='' ./gradlew --no-daemon :app:connectedDebugAndroidTest
