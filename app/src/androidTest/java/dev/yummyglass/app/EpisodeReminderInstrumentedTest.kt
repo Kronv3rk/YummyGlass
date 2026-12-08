@@ -43,6 +43,47 @@ class EpisodeReminderInstrumentedTest {
         }
     }
 
+    @Test fun reminderListContainsOnlyValidEntriesInDateOrder() {
+        val now = System.currentTimeMillis() / 1000
+        try {
+            assertTrue(prefs.edit()
+                .putString("2147483604", """{"title":"Later","at":${now + 7200}}""")
+                .putString("2147483605", """{"title":"Earlier","at":${now + 3600}}""")
+                .putInt("2147483606", 17)
+                .putString("invalid", """{"title":"Invalid ID","at":${now + 1800}}""")
+                .commit())
+            assertEquals(listOf("2147483605", "2147483604"),
+                EpisodeReminders.all(context).map { it.id })
+        } finally {
+            prefs.edit().clear().commit()
+        }
+    }
+
+    @ManualInstrumentedTest
+    @RequiresExternalSetup
+    @Test fun failedReschedulePreservesPreviousReminder() {
+        assertTrue(EpisodeReminders.permitted(context))
+        val id = "2147483607"
+        val now = System.currentTimeMillis() / 1000
+        val previous = EpisodeReminder(id, "Previous", now + 3600)
+        val failingContext = object : ContextWrapper(context) {
+            override fun getSystemService(name: String): Any? {
+                if (name == Context.ALARM_SERVICE) throw IllegalStateException("Test alarm failure")
+                return super.getSystemService(name)
+            }
+        }
+        try {
+            assertTrue(prefs.edit().putString(id,
+                """{"title":"Previous","at":${previous.epochSeconds}}""").commit())
+            assertThrows(IllegalStateException::class.java) {
+                EpisodeReminders.schedule(failingContext, EpisodeReminder(id, "Replacement", now + 7200))
+            }
+            assertEquals(previous, EpisodeReminders.get(context, id))
+        } finally {
+            prefs.edit().clear().commit()
+        }
+    }
+
     @Test fun malformedStoredValueDoesNotAbortRestore() {
         val id = "2147483602"
         val expiredId = "2147483603"
