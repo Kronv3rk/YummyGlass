@@ -35,10 +35,32 @@ class LiveEmbeddedPlayerInstrumentedTest {
         assertTrue("Application identifier is missing", BuildConfig.YUMMY_APPLICATION_TOKEN.isNotBlank())
         val anime = InstrumentationRegistry.getArguments().getString("testAnime") ?: "1486"
         val host = InstrumentationRegistry.getArguments().getString("testHost") ?: "kodikplayer.com"
-        val episode = runBlocking { YummyApi(BuildConfig.YUMMY_APPLICATION_TOKEN).episodes(anime) }
-            .first { ep -> ep.sources.any { it.embedUrl?.let { url -> java.net.URI(url).host == host } == true } }
-        val choices = episode.sources.mapNotNull { embeddedPlayerUrl(it.embedUrl) }.distinct().take(100)
-        val source = choices.first { java.net.URI(it).host == host }
+        val api = YummyApi(BuildConfig.YUMMY_APPLICATION_TOKEN)
+        fun matches(url: String) = java.net.URI(url).host.equals(host, ignoreCase = true)
+        val selected = runBlocking {
+            val candidates = if (anime == "auto") {
+                val provider = host.substringBefore('.').let { if (it == "player") "aksor" else it.removeSuffix("player") }
+                val feed = api.recentVideos()
+                (feed.filter { it.provider?.contains(provider, ignoreCase = true) == true } + feed)
+                    .map { it.anime.id }.distinct().take(12)
+            } else listOf(anime)
+            var found: Triple<String, Episode, String>? = null
+            for (id in candidates) {
+                val episodes = api.episodes(id)
+                for (ep in episodes) {
+                    val source = ep.sources.mapNotNull { embeddedPlayerUrl(it.embedUrl) }.firstOrNull(::matches)
+                    if (source != null) {
+                        found = Triple(id, ep, source)
+                        break
+                    }
+                }
+                if (found != null) break
+            }
+            checkNotNull(found) { "No supported $host source in ${candidates.size} checked titles (selection: $anime)" }
+        }
+        val (selectedAnime, episode, source) = selected
+        println("Live player fixture: anime=$selectedAnime episode=${episode.number} host=$host")
+        val choices = (episode.sources.mapNotNull { embeddedPlayerUrl(it.embedUrl) }.distinct().take(100) + source).distinct()
         val intent = checkNotNull(EmbeddedPlayerActivity.createIntent(instrumentation.targetContext,
             source, episode.sources, episode.number, emptySet()))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

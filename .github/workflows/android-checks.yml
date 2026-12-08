@@ -18,7 +18,7 @@ on:
         type: boolean
         default: false
       player_anime:
-        description: Anime ID for the live player test
+        description: Anime ID or auto (up to 12 recent titles)
         type: string
         default: '1486'
       player_host:
@@ -28,6 +28,7 @@ on:
           - player.aksor.tv
           - alloha.yani.tv
           - kodikplayer.com
+          - all
         default: player.aksor.tv
 
 permissions:
@@ -197,12 +198,22 @@ jobs:
               grep -Fq 'OK (2 tests)' "$RUNNER_TEMP/live-catalog.log"
             fi
             if [[ "$RUN_LIVE_PLAYER" == true ]]; then
-              [[ "$PLAYER_ANIME" =~ ^[1-9][0-9]{0,9}$ ]]
+              [[ "$PLAYER_ANIME" == auto || "$PLAYER_ANIME" =~ ^[1-9][0-9]{0,9}$ ]]
               case "$PLAYER_HOST" in
-                player.aksor.tv|alloha.yani.tv|kodikplayer.com) ;;
+                all) hosts=(player.aksor.tv alloha.yani.tv kodikplayer.com) ;;
+                player.aksor.tv|alloha.yani.tv|kodikplayer.com) hosts=("$PLAYER_HOST") ;;
                 *) echo '::error::Unsupported provider'; exit 1 ;;
               esac
-              adb shell am instrument -w -e class dev.yummyglass.app.LiveEmbeddedPlayerInstrumentedTest -e testLivePlayer true -e testAnime "$PLAYER_ANIME" -e testHost "$PLAYER_HOST" dev.yummyglass.app.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/live-player.log"
-              grep -Fq 'OK (1 test)' "$RUNNER_TEMP/live-player.log"
+              failed=0
+              for host in "${hosts[@]}"; do
+                log="$RUNNER_TEMP/live-player-$host.log"
+                if adb shell am instrument -w -e class dev.yummyglass.app.LiveEmbeddedPlayerInstrumentedTest -e testLivePlayer true -e testAnime "$PLAYER_ANIME" -e testHost "$host" dev.yummyglass.app.test/androidx.test.runner.AndroidJUnitRunner | tee "$log" && grep -Fq 'OK (1 test)' "$log"; then
+                  echo "Live player passed: $host"
+                else
+                  echo "::error::Live player check failed: $host"
+                  failed=1
+                fi
+              done
+              test "$failed" = 0
             fi
           fi
