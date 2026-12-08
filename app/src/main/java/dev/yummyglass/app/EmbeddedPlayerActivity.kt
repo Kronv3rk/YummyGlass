@@ -33,28 +33,34 @@ class EmbeddedPlayerActivity : ComponentActivity() {
     private lateinit var status: TextView
     private lateinit var session: EmbeddedSession
     private lateinit var fullscreen: EmbeddedFullscreen
+    private var nextSources = emptySet<String>()
+    private var nextButton: Button? = null
 
     companion object {
         private const val EXTRA_URL = "player_url"
         private const val EXTRA_URLS = "player_urls"
         private const val EXTRA_LABELS = "player_labels"
+        private const val EXTRA_EPISODE = "player_episode"
+        private const val EXTRA_NEXT_INDEXES = "player_next_indexes"
+        internal const val RESULT_NEXT_FROM = "player_next_from"
 
         @androidx.annotation.VisibleForTesting
         internal var testPageLoader: ((WebView) -> Unit)? = null
 
-        internal fun open(context: Context, url: String, sources: List<VideoSource>): Boolean {
-            if (!BuildConfig.EMBEDDED_PLAYBACK) return false
-            val safe = embeddedPlayerUrl(url) ?: return false
+        internal fun createIntent(context: Context, url: String, sources: List<VideoSource>,
+            episode: String, nextFrom: Set<String>): Intent? {
+            if (!BuildConfig.EMBEDDED_PLAYBACK) return null
+            val safe = embeddedPlayerUrl(url) ?: return null
             val choices = (sources.mapNotNull { source ->
                 val link = embeddedPlayerUrl(source.embedUrl) ?: return@mapNotNull null
                 val label = listOfNotNull(source.dubbing, source.provider).joinToString(" · ").ifBlank { "Источник" }
                 link to label
             }.distinctBy { it.first }.take(100) + (safe to "Источник")).distinctBy { it.first }
-            return runCatching {
-                context.startActivity(Intent(context, EmbeddedPlayerActivity::class.java).putExtra(EXTRA_URL, safe)
-                    .putStringArrayListExtra(EXTRA_URLS, ArrayList(choices.map { it.first }))
-                    .putStringArrayListExtra(EXTRA_LABELS, ArrayList(choices.map { it.second })))
-            }.isSuccess
+            return Intent(context, EmbeddedPlayerActivity::class.java).putExtra(EXTRA_URL, safe)
+                .putStringArrayListExtra(EXTRA_URLS, ArrayList(choices.map { it.first }))
+                .putStringArrayListExtra(EXTRA_LABELS, ArrayList(choices.map { it.second }))
+                .putExtra(EXTRA_EPISODE, episode.take(100))
+                .putIntegerArrayListExtra(EXTRA_NEXT_INDEXES, ArrayList(choices.indices.filter { choices[it].first in nextFrom }))
         }
     }
 
@@ -68,6 +74,12 @@ class EmbeddedPlayerActivity : ComponentActivity() {
             .mapNotNull { (link, label) -> embeddedPlayerUrl(link)?.let { it to label.take(200) } }
             .distinctBy { it.first } else emptyList()
         session = EmbeddedSession(restoredEmbeddedUrl(url, choices.map { it.first }, savedInstanceState?.getString(EXTRA_URL)))
+        val episode = intent.getStringExtra(EXTRA_EPISODE)?.takeIf { it.isNotBlank() && it.length <= 100 }
+        if (episode != null && choices.isNotEmpty()) {
+            val allowed = choices.map { it.first }.toSet()
+            nextSources = intent.getIntegerArrayListExtra(EXTRA_NEXT_INDEXES).orEmpty().take(101)
+                .mapNotNull { urls.getOrNull(it)?.let(::embeddedPlayerUrl) }.filter { it in allowed }.toSet()
+        }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (!fullscreen.close()) finish()
@@ -89,7 +101,18 @@ class EmbeddedPlayerActivity : ComponentActivity() {
         }
         listOf(action("Назад") { finish() }, action("Повторить") { load(session.url) })
             .forEach { bar.addView(it, LinearLayout.LayoutParams(0, -2, 1f)) }
+        if (nextSources.isNotEmpty()) {
+            val button = action("Следующая серия") {
+                if (session.url in nextSources) {
+                    setResult(RESULT_OK, Intent().putExtra(RESULT_NEXT_FROM, session.url))
+                    finish()
+                }
+            }
+            nextButton = button
+            bar.addView(button, LinearLayout.LayoutParams(0, -2, 1f))
+        }
         status = TextView(this).apply { setTextColor(Color.WHITE) }
+        episode?.let { number -> column.addView(TextView(this).apply { text = getString(R.string.embedded_player_episode, number); setTextColor(Color.WHITE) }) }
         column.addView(bar)
         if (choices.size > 1 && choices.any { it.first == url }) {
             val selector = Spinner(this).apply {
@@ -121,6 +144,7 @@ class EmbeddedPlayerActivity : ComponentActivity() {
             is EmbeddedLoadState.Failed -> state.message
         }
         status.visibility = if (status.text.isEmpty()) View.GONE else View.VISIBLE
+        nextButton?.isEnabled = session.url in nextSources
     }
 
     @SuppressLint("SetJavaScriptEnabled")

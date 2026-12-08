@@ -1,5 +1,8 @@
 package dev.yummyglass.app
 
+import android.app.Activity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.*
 import androidx.compose.foundation.layout.*
@@ -26,7 +29,29 @@ internal fun EpisodeDirectoryScreen(
     initialEpisode: String? = null
 ) {
     val context = LocalContext.current
-    var launchError by remember { mutableStateOf(false) }
+    var launchError by remember { mutableStateOf<String?>(null) }
+    var playingNumber by rememberSaveable(initialVideoId, initialEpisode) { mutableStateOf<String?>(null) }
+    var nextFromUrl by rememberSaveable(initialVideoId, initialEpisode) { mutableStateOf<String?>(null) }
+    var nextSelectionId by rememberSaveable(initialVideoId, initialEpisode) { mutableStateOf<Long?>(null) }
+    val playerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val url = embeddedPlayerUrl(result.data?.getStringExtra(EmbeddedPlayerActivity.RESULT_NEXT_FROM))
+        if (result.resultCode == Activity.RESULT_OK && playingNumber != null && url != null) nextFromUrl = url
+        else { playingNumber = null; nextFromUrl = null }
+    }
+    fun launchEpisode(episode: Episode, source: VideoSource) {
+        val url = embeddedPlayerUrl(source.embedUrl) ?: return
+        val sources = embeddedSources(episode.sources)
+        val allowedNext = sources.mapNotNull { option ->
+            embeddedPlayerUrl(option.embedUrl)?.takeIf { nextEmbeddedEpisode(episodes, episode.number, it) != null }
+        }.toSet()
+        val intent = EmbeddedPlayerActivity.createIntent(context, url, sources, episode.number, allowedNext)
+        if (intent == null) { launchError = "Не удалось открыть источник."; return }
+        playingNumber = episode.number
+        launchError = if (runCatching { playerLauncher.launch(intent) }.isSuccess) null else {
+            playingNumber = null
+            "Не удалось открыть источник."
+        }
+    }
     val listState = rememberLazyListState()
     var positioned by rememberSaveable(initialVideoId, initialEpisode) { mutableStateOf(false) }
     LaunchedEffect(episodes, loading, error) {
@@ -35,10 +60,25 @@ internal fun EpisodeDirectoryScreen(
             positioned = true
         }
     }
+    LaunchedEffect(nextFromUrl, playingNumber, episodes, loading, error) {
+        val from = nextFromUrl ?: return@LaunchedEffect
+        val number = playingNumber ?: return@LaunchedEffect
+        if (loading || (episodes.isEmpty() && error == null)) return@LaunchedEffect
+        nextFromUrl = null
+        playingNumber = null
+        val next = if (error == null) nextEmbeddedEpisode(episodes, number, from) else null
+        if (next == null) {
+            launchError = "Следующая серия недоступна с выбранной озвучкой."
+        } else {
+            nextSelectionId = next.source.id
+            listState.requestScrollToItem(episodes.indexOf(next.episode))
+            launchEpisode(next.episode, next.source)
+        }
+    }
     TextButton(onClick = onBack) { Text("Назад") }
     Text("Серии", style = MaterialTheme.typography.headlineMedium)
     Spacer(Modifier.height(12.dp))
-    if (launchError) Text("Не удалось открыть источник.", color = MaterialTheme.colorScheme.error)
+    launchError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     when {
         loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             CircularProgressIndicator()
@@ -62,6 +102,13 @@ internal fun EpisodeDirectoryScreen(
                     var chosenId by rememberSaveable(episode.number, initialVideoId) {
                         mutableStateOf(episode.sources.firstOrNull { it.id == initialVideoId }?.id ?: sources.firstOrNull()?.id)
                     }
+                    LaunchedEffect(nextSelectionId) {
+                        val id = nextSelectionId
+                        if (id != null && sources.any { it.id == id }) {
+                            chosenId = id
+                            nextSelectionId = null
+                        }
+                    }
                     var expanded by remember { mutableStateOf(false) }
                     val chosen = sources.firstOrNull { it.id == chosenId }
                     fun labelFor(source: VideoSource) = listOfNotNull(source.dubbing, source.provider).joinToString(" · ").ifBlank { "Источник" }
@@ -77,11 +124,9 @@ internal fun EpisodeDirectoryScreen(
                                 }
                             }
                         }
-                        val url = embeddedPlayerUrl(chosen?.embedUrl)
-                        if (url != null) {
-                            Button(onClick = {
-                                launchError = !EmbeddedPlayerActivity.open(context, url, sources)
-                            }, modifier = Modifier.fillMaxWidth()) { Text("Смотреть в приложении") }
+                        if (chosen != null && embeddedPlayerUrl(chosen.embedUrl) != null) {
+                            Button(onClick = { launchEpisode(episode, chosen) },
+                                modifier = Modifier.fillMaxWidth()) { Text("Смотреть в приложении") }
                         }
                         if (sources.size < episode.sources.size) {
                             Text("Некоторые источники недоступны для встроенного просмотра.",

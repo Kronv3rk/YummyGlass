@@ -19,6 +19,23 @@ internal fun nextEpisodeAsset(
     return next
 }
 
+internal data class EmbeddedEpisodeChoice(val episode: Episode, val source: VideoSource)
+
+internal fun nextEmbeddedEpisode(episodes: List<Episode>, current: String, currentUrl: String): EmbeddedEpisodeChoice? {
+    if (episodes.map { it.number }.distinct().size != episodes.size) return null
+    val index = episodes.indexOfFirst { it.number == current }
+    if (index < 0 || index >= episodes.lastIndex) return null
+    val url = embeddedPlayerUrl(currentUrl) ?: return null
+    val source = episodes[index].sources.filter { embeddedPlayerUrl(it.embedUrl) == url }.distinct().singleOrNull() ?: return null
+    val provider = source.provider?.takeIf { it.isNotBlank() } ?: return null
+    val dubbing = source.dubbing?.takeIf { it.isNotBlank() } ?: return null
+    val next = episodes[index + 1]
+    val match = embeddedSources(next.sources).filter { it.provider == provider && it.dubbing == dubbing }
+        .distinct().singleOrNull() ?: return null
+    if (embeddedPlayerUrl(match.embedUrl) == url) return null
+    return EmbeddedEpisodeChoice(next, match)
+}
+
 internal fun shouldAutoDownload(
     enabled: Boolean, completed: Boolean, next: PlaybackAsset?, stage: QueueStage?, freeBytes: Long
 ): Boolean = enabled && completed && next?.canDownload == true && stage == null && hasDownloadSpace(freeBytes)

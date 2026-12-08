@@ -109,6 +109,72 @@ class EpisodeNavigationInstrumentedTest {
         }
     }
 
+    @Test fun nextEpisodeFromPlayerKeepsDubbingAndDoesNotSkipAnUnavailableMatch() {
+        fun source(id: Long, number: Int, studio: String, provider: String, host: String) =
+            VideoSource(id, studio, provider, "https://$host/fixture/$number")
+        val first = source(10, 1, "Студия A", "Aksor", "player.aksor.tv")
+        val second = source(21, 2, "Студия A", "Aksor", "player.aksor.tv")
+        val episodes = listOf(
+            Episode("1", 1.0, listOf(first)),
+            Episode("2", 2.0, listOf(source(20, 2, "Студия B", "Alloha", "alloha.yani.tv"), second)),
+            Episode("3", 3.0, listOf(source(30, 3, "Студия B", "Alloha", "alloha.yani.tv"))),
+            Episode("4", 4.0, listOf(source(40, 4, "Студия A", "Aksor", "player.aksor.tv")))
+        )
+        val activity = instrumentation.startActivitySync(
+            Intent(instrumentation.targetContext, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        ) as MainActivity
+        val monitor = instrumentation.addMonitor(EmbeddedPlayerActivity::class.java.name, null, false)
+        val players = mutableListOf<EmbeddedPlayerActivity>()
+        fun awaitNewPlayer(): EmbeddedPlayerActivity {
+            val deadline = SystemClock.uptimeMillis() + 10_000
+            while (SystemClock.uptimeMillis() < deadline) {
+                val candidate = monitor.waitForActivityWithTimeout(500) as? EmbeddedPlayerActivity
+                if (candidate != null && players.none { it === candidate }) {
+                    players += candidate
+                    return candidate
+                }
+            }
+            throw AssertionError("New player did not open")
+        }
+        try {
+            instrumentation.runOnMainSync {
+                check(EmbeddedPlayerActivity.testPageLoader == null)
+                EmbeddedPlayerActivity.testPageLoader = { page ->
+                    page.loadDataWithBaseURL(null, "<p>Player fixture</p>", "text/html", "UTF-8", null)
+                }
+                activity.setContent {
+                    MaterialTheme {
+                        Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+                            EpisodeDirectoryScreen(episodes, false, null, false, {}, {},
+                                initialVideoId = first.id, initialEpisode = "1")
+                        }
+                    }
+                }
+            }
+            awaitNode("Серия 1")
+            click("Смотреть в приложении")
+            val player1 = awaitNewPlayer()
+            assertEquals(first.embedUrl, player1.intent.getStringExtra("player_url"))
+            click("Следующая серия")
+            val player2 = awaitNewPlayer()
+            assertEquals(second.embedUrl, player2.intent.getStringExtra("player_url"))
+            awaitNode("Серия 2")
+            awaitNode("Повторить")
+            val next = descendants(instrumentation.uiAutomation.rootInActiveWindow)
+                .firstOrNull { it.text?.toString() == "Следующая серия" && it.isVisibleToUser }
+            assertTrue("Must not skip episode 3", next == null || !next.isEnabled)
+        } finally {
+            instrumentation.removeMonitor(monitor)
+            instrumentation.runOnMainSync {
+                players.asReversed().forEach { it.finish() }
+                activity.finish()
+                EmbeddedPlayerActivity.testPageLoader = null
+            }
+            instrumentation.waitForIdleSync()
+        }
+    }
+
     @Test fun unsupportedEpisodeHasNoExternalPlaybackAction() {
         val episodes = listOf(Episode("1", 1.0, listOf(
             VideoSource(10, "Other", "Other", "https://example.invalid/fixture")
