@@ -32,19 +32,15 @@ class LiveEmbeddedPlayerInstrumentedTest {
 
     @Test fun providerPageLoadsAndVideoAdvances() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("testLivePlayer") == "true")
-        assumeTrue(BuildConfig.YUMMY_APPLICATION_TOKEN.isNotBlank())
+        assertTrue("Application identifier is missing", BuildConfig.YUMMY_APPLICATION_TOKEN.isNotBlank())
         val anime = InstrumentationRegistry.getArguments().getString("testAnime") ?: "1486"
         val host = InstrumentationRegistry.getArguments().getString("testHost") ?: "kodikplayer.com"
         val episode = runBlocking { YummyApi(BuildConfig.YUMMY_APPLICATION_TOKEN).episodes(anime) }
             .first { ep -> ep.sources.any { it.embedUrl?.let { url -> java.net.URI(url).host == host } == true } }
-        val choices = episode.sources.mapNotNull { source ->
-            source.embedUrl?.let(::embeddedPlayerUrl)?.let { it to listOfNotNull(source.dubbing, source.provider).joinToString(" · ") }
-        }.distinctBy { it.first }
-        val source = choices.first { java.net.URI(it.first).host == host }
-        val intent = Intent(instrumentation.targetContext, EmbeddedPlayerActivity::class.java)
-            .putExtra("player_url", source.first)
-            .putStringArrayListExtra("player_urls", ArrayList(choices.map { it.first }))
-            .putStringArrayListExtra("player_labels", ArrayList(choices.map { it.second }))
+        val choices = episode.sources.mapNotNull { embeddedPlayerUrl(it.embedUrl) }.distinct().take(100)
+        val source = choices.first { java.net.URI(it).host == host }
+        val intent = checkNotNull(EmbeddedPlayerActivity.createIntent(instrumentation.targetContext,
+            source, episode.sources, episode.number, emptySet()))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val activity = instrumentation.startActivitySync(intent)
         try {
@@ -85,18 +81,21 @@ class LiveEmbeddedPlayerInstrumentedTest {
                 event.recycle()
             }
             val playbackDeadline = SystemClock.uptimeMillis() + 30_000
+            var firstPosition: Double? = null
             while (SystemClock.uptimeMillis() < playbackDeadline) {
-                if ((evaluate("(function(){var v=document.querySelector('video');return v ? v.currentTime : null})()").toDoubleOrNull() ?: 0.0) > 1.0) {
+                val position = evaluate("(function(){var v=document.querySelector('video');return v && !v.paused && !v.seeking ? v.currentTime : null})()").toDoubleOrNull()
+                if (position != null && firstPosition == null) firstPosition = position
+                if (position != null && firstPosition?.let { position - it > 1.0 } == true) {
                     if (choices.size > 1) {
                         val spinner = descendants(activity.window.decorView).filterIsInstance<Spinner>().single()
-                        val other = choices.indexOfFirst { it.first != source.first }
+                        val other = choices.indexOfFirst { it != source }
                         instrumentation.runOnMainSync { spinner.setSelection(other) }
                         val switchDeadline = SystemClock.uptimeMillis() + 10_000
                         var switched = false
                         while (SystemClock.uptimeMillis() < switchDeadline) {
                             instrumentation.runOnMainSync {
                                 val replacement = descendants(activity.window.decorView).filterIsInstance<WebView>().singleOrNull()
-                                val expected = choices[other].first
+                                val expected = choices[other]
                                 switched = replacement != null && replacement !== web &&
                                     (replacement.originalUrl == expected || replacement.url == expected)
                             }

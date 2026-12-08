@@ -13,6 +13,22 @@ on:
         description: Check the real YummyAnime catalog on Android 16
         type: boolean
         default: false
+      live_player:
+        description: Check embedded playback with a real provider
+        type: boolean
+        default: false
+      player_anime:
+        description: Anime ID for the live player test
+        type: string
+        default: '1486'
+      player_host:
+        description: Embedded provider for the live player test
+        type: choice
+        options:
+          - player.aksor.tv
+          - alloha.yani.tv
+          - kodikplayer.com
+        default: player.aksor.tv
 
 permissions:
   contents: read
@@ -81,7 +97,7 @@ jobs:
           retention-days: 7
 
   instrumentation:
-    if: github.event_name == 'workflow_dispatch' && (inputs.instrumentation || inputs.live_catalog)
+    if: github.event_name == 'workflow_dispatch' && (inputs.instrumentation || inputs.live_catalog || inputs.live_player)
     needs: verify
     runs-on: ubuntu-26.04
     timeout-minutes: 30
@@ -113,6 +129,9 @@ jobs:
         env:
           RUN_REGRESSION: ${{ inputs.instrumentation }}
           RUN_LIVE_CATALOG: ${{ inputs.live_catalog }}
+          RUN_LIVE_PLAYER: ${{ inputs.live_player }}
+          PLAYER_ANIME: ${{ inputs.player_anime }}
+          PLAYER_HOST: ${{ inputs.player_host }}
           YUMMY_APPLICATION_TOKEN: ${{ vars.YUMMY_APPLICATION_TOKEN }}
         run: |
           set -euo pipefail
@@ -156,7 +175,7 @@ jobs:
           if [[ "$RUN_REGRESSION" == true ]]; then
             YUMMY_APPLICATION_TOKEN='' ./gradlew --no-daemon :app:connectedDebugAndroidTest
           fi
-          if [[ "$RUN_LIVE_CATALOG" == true ]]; then
+          if [[ "$RUN_LIVE_CATALOG" == true || "$RUN_LIVE_PLAYER" == true ]]; then
             if [[ -z "$YUMMY_APPLICATION_TOKEN" ]]; then
               echo '::error::Set the YUMMY_APPLICATION_TOKEN repository variable before running live checks.'
               exit 1
@@ -164,6 +183,17 @@ jobs:
             ./gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
             adb install -r app/build/outputs/apk/debug/app-debug.apk
             adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-            adb shell am instrument -w -e class dev.yummyglass.app.LiveCatalogInstrumentedTest dev.yummyglass.app.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/live-catalog.log"
-            grep -Fq 'OK (2 tests)' "$RUNNER_TEMP/live-catalog.log"
+            if [[ "$RUN_LIVE_CATALOG" == true ]]; then
+              adb shell am instrument -w -e class dev.yummyglass.app.LiveCatalogInstrumentedTest dev.yummyglass.app.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/live-catalog.log"
+              grep -Fq 'OK (2 tests)' "$RUNNER_TEMP/live-catalog.log"
+            fi
+            if [[ "$RUN_LIVE_PLAYER" == true ]]; then
+              [[ "$PLAYER_ANIME" =~ ^[1-9][0-9]{0,9}$ ]]
+              case "$PLAYER_HOST" in
+                player.aksor.tv|alloha.yani.tv|kodikplayer.com) ;;
+                *) echo '::error::Unsupported provider'; exit 1 ;;
+              esac
+              adb shell am instrument -w -e class dev.yummyglass.app.LiveEmbeddedPlayerInstrumentedTest -e testLivePlayer true -e testAnime "$PLAYER_ANIME" -e testHost "$PLAYER_HOST" dev.yummyglass.app.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/live-player.log"
+              grep -Fq 'OK (1 test)' "$RUNNER_TEMP/live-player.log"
+            fi
           fi
