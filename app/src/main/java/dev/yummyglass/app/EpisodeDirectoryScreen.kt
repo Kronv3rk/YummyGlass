@@ -60,22 +60,24 @@ internal fun EpisodeDirectoryScreen(
                     Spacer(Modifier.height(6.dp))
                     val sources = if (BuildConfig.EMBEDDED_PLAYBACK) embeddedSources(episode.sources) else emptyList()
                     var chosenId by rememberSaveable(episode.number, initialVideoId) {
-                        mutableStateOf(sources.firstOrNull { it.id == initialVideoId }?.id ?: sources.firstOrNull()?.id)
+                        mutableStateOf(episode.sources.firstOrNull { it.id == initialVideoId }?.id ?: sources.firstOrNull()?.id)
                     }
                     var expanded by remember { mutableStateOf(false) }
-                    val chosen = sources.firstOrNull { it.id == chosenId } ?: sources.firstOrNull()
+                    val chosen = sources.firstOrNull { it.id == chosenId }
                     fun labelFor(source: VideoSource) = listOfNotNull(source.dubbing, source.provider).joinToString(" · ").ifBlank { "Источник" }
-                    if (chosen == null) Text("Нет источника для просмотра в приложении")
+                    if (sources.isEmpty()) Text("Нет источника для просмотра в приложении")
                     else {
+                        if (chosen == null) Text("Выбранный источник недоступен")
                         Box {
-                            OutlinedButton(onClick = { expanded = true }, enabled = sources.size > 1, modifier = Modifier.fillMaxWidth()) { Text(labelFor(chosen)) }
+                            OutlinedButton(onClick = { expanded = true }, enabled = chosen == null || sources.size > 1,
+                                modifier = Modifier.fillMaxWidth()) { Text(chosen?.let(::labelFor) ?: "Выбрать другой источник") }
                             DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                                 sources.forEach { source ->
                                     DropdownMenuItem(text = { Text(labelFor(source)) }, onClick = { chosenId = source.id; expanded = false })
                                 }
                             }
                         }
-                        val url = embeddedPlayerUrl(chosen.embedUrl)
+                        val url = embeddedPlayerUrl(chosen?.embedUrl)
                         if (url != null) {
                             Button(onClick = {
                                 launchError = !EmbeddedPlayerActivity.open(context, url, sources)

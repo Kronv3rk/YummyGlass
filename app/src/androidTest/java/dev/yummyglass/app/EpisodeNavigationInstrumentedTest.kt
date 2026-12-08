@@ -76,6 +76,39 @@ class EpisodeNavigationInstrumentedTest {
         }
     }
 
+    @Test fun unavailableRequestedDubRequiresExplicitChoiceOfAlternative() {
+        val episodes = listOf(Episode("1", 1.0, listOf(
+            VideoSource(10, "Студия A", "Other", "https://example.invalid/fixture"),
+            VideoSource(11, "Студия B", "Aksor", "https://player.aksor.tv/fixture/1")
+        )))
+        val activity = instrumentation.startActivitySync(
+            Intent(instrumentation.targetContext, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        ) as MainActivity
+        try {
+            instrumentation.runOnMainSync {
+                activity.setContent {
+                    MaterialTheme {
+                        Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+                            EpisodeDirectoryScreen(episodes, false, null, false, {}, {},
+                                initialVideoId = 10L, initialEpisode = "1")
+                        }
+                    }
+                }
+            }
+            awaitNode("Серия 1")
+            val labels = descendants(instrumentation.uiAutomation.rootInActiveWindow)
+                .mapNotNull { it.text?.toString() }
+            assertFalse("Alternative must not be selected silently", labels.contains("Смотреть в приложении"))
+            awaitNode("Выбранный источник недоступен")
+            click("Выбрать другой источник")
+            click("Студия B · Aksor")
+            assertNotNull(awaitNode("Смотреть в приложении"))
+        } finally {
+            instrumentation.runOnMainSync { activity.finish() }
+        }
+    }
+
     @Test fun unsupportedEpisodeHasNoExternalPlaybackAction() {
         val episodes = listOf(Episode("1", 1.0, listOf(
             VideoSource(10, "Other", "Other", "https://example.invalid/fixture")
