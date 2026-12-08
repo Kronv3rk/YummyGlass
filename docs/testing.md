@@ -27,7 +27,8 @@ $names = @(
     'SessionVaultInstrumentedTest',
     'EmbeddedPlayerLifecycleInstrumentedTest',
     'EmbeddedOpenVideoInstrumentedTest',
-    'AdaptivePlaybackInstrumentedTest'
+    'AdaptivePlaybackInstrumentedTest',
+    'AccountDialogInstrumentedTest'
 )
 $classes = ($names | ForEach-Object { 'dev.yummyglass.app.' + $_ }) -join ','
 & $adb -s $serial shell am instrument -w -e class $classes dev.yummyglass.app.test/androidx.test.runner.AndroidJUnitRunner
@@ -65,3 +66,11 @@ $classes = ($names | ForEach-Object { 'dev.yummyglass.app.' + $_ }) -join ','
 ## Встроенный просмотр без перехода в браузер
 
 8 декабря 2026 г. прошли 145 модульных и 20 инструментальных тестов на Android 16. Добавлены проверки фильтрации неподдерживаемых источников, запрета внешней навигации и схем intent, mailto, market, file и HTTP. В реальном экране EmbeddedPlayerActivity на контролируемой HTML-странице попытки перейти по внешней HTTPS-ссылке и intent-ссылке оставили пользователя в том же WebView. Проверен экран серии без поддерживаемого источника: кнопка воспроизведения и переход в браузер отсутствуют. Все прежние испытания открытых MP4, HLS и DASH повторно прошли. Lint — 0 ошибок, 11 предупреждений. Alpha APK не пересобран, включение флага EMBEDDED_PLAYBACK в alpha проверено по конфигурации исходного кода, не на установленной альфе.
+
+## Проверка каталога и перехода между сериями, 8 декабря 2026 г.
+
+153 модульных и 22 инструментальных теста прошли на Android 16 (API 36). Android Lint: 0 ошибок, 4 предупреждения. Debug APK и тестовый APK собраны без идентификатора YummyAnime.
+
+Конфликтующие идентификаторы видео отклоняются. Недоступная выбранная озвучка не заменяется автоматически. Кнопка следующей серии сохраняет провайдера и озвучку; если соседняя серия не имеет подходящего источника, переход недоступен. Проверка выполнена на синтетическом каталоге и локальной HTML-странице.
+
+Сценарий LiveEmbeddedPlayerInstrumentedTest исправлен: после смены источника проверяется новый экземпляр WebView. Тестовый APK с исправлением собран, но сам сценарий с реальным провайдером не запускался. Автоматический переход по завершению видео, реальный каталог, авторизация и синхронизация пока не подтверждены.
