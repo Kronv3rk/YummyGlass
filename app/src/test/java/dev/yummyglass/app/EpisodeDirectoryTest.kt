@@ -29,6 +29,14 @@ class EpisodeDirectoryTest {
         assertNull(episodes.single().sources.single().embedUrl)
     }
 
+    @Test fun conflictingEpisodeNumbersForOneVideoIdAreRejected() {
+        assertThrows(IllegalArgumentException::class.java) {
+            parseEpisodeDirectory("""{"response":[
+                {"video_id":7,"number":"1"},{"video_id":7,"number":"2"}
+            ]}""")
+        }
+    }
+
     @Test fun duplicateVideoIdsDoNotDuplicateChoices() {
         val episodes = parseEpisodeDirectory("""{"response":[
             {"video_id":7,"number":"1"},{"video_id":7,"number":"1"}

@@ -16,6 +16,15 @@ class RecentVideosTest {
         assertEquals("Studio A", videos.first().dubbing)
     }
 
+    @Test fun conflictingAnimeIdsForOneVideoIdAreRejected() {
+        assertThrows(IllegalArgumentException::class.java) {
+            parseRecentVideos("""{"response":{"new_videos":[
+                {"video_id":7,"anime_id":5,"title":"First"},
+                {"video_id":7,"anime_id":6,"title":"Second"}
+            ]}}""")
+        }
+    }
+
     @Test fun missingFeedIsAnErrorRatherThanAnEmptyList() {
         assertThrows(IllegalArgumentException::class.java) { parseRecentVideos("""{"response":{}}""") }
     }

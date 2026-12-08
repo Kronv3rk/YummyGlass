@@ -80,9 +80,12 @@ internal fun parseRecentVideos(raw: String): List<RecentVideo> {
         val anime = try { mapAnime(item) } catch (_: IllegalArgumentException) { return@mapNotNull null }
         RecentVideo(id, anime, item.string("ep_title"), item.string("dub_title"),
             item.string("player_title"), (item["date"] as? JsonPrimitive)?.longOrNull?.takeIf { it in 1..4_133_980_799L })
-    }.distinctBy { it.id }
+    }
     require(videos.isEmpty() || parsed.isNotEmpty()) { "Invalid recent video response" }
-    return parsed
+    require(parsed.groupBy { it.id }.values.all { group ->
+        group.all { it.anime.id == group.first().anime.id }
+    }) { "Conflicting anime IDs for video ID" }
+    return parsed.distinctBy { it.id }
 }
 
 class ApiFailure(val status: Int) : Exception("HTTP $status")

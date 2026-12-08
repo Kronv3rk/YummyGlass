@@ -33,9 +33,12 @@ internal fun parseEpisodeDirectory(json: String): List<Episode> {
             id, metadata?.text("dubbing"), metadata?.text("player"),
             safePublicHttpsUrl(item.text("iframe_url"))
         ))
-    }.distinctBy { it.source.id }
+    }
     require(entries.isEmpty() || videos.isNotEmpty()) { "Invalid episode response" }
-    return videos.groupBy { it.number }.map { (number, options) ->
+    require(videos.groupBy { it.source.id }.values.all { group ->
+        group.all { it.number == group.first().number }
+    }) { "Conflicting episode numbers for video ID" }
+    return videos.distinctBy { it.source.id }.groupBy { it.number }.map { (number, options) ->
         Episode(number, options.mapNotNull { it.index }.minOrNull(), options.map { it.source })
     }.sortedWith(compareBy<Episode> { it.number.toDoubleOrNull()?.takeIf(Double::isFinite) ?: Double.POSITIVE_INFINITY }
         .thenBy { it.index ?: Double.POSITIVE_INFINITY }
