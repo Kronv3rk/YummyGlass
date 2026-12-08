@@ -13,6 +13,10 @@ on:
         description: Check the real YummyAnime catalog on Android 16
         type: boolean
         default: false
+      alpha_smoke:
+        description: Build, install and check the personal alpha APK without publishing it
+        type: boolean
+        default: false
       live_player:
         description: Check embedded playback with a real provider
         type: boolean
@@ -35,7 +39,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: android-checks-${{ github.workflow }}-${{ github.ref }}
+  group: android-checks-${{ github.workflow }}-${{ github.ref }}${{ inputs.alpha_smoke && '-alpha' || '' }}
   cancel-in-progress: true
 
 jobs:
@@ -98,7 +102,7 @@ jobs:
           retention-days: 7
 
   instrumentation:
-    if: github.event_name == 'workflow_dispatch' && (inputs.instrumentation || inputs.live_catalog || inputs.live_player)
+    if: github.event_name == 'workflow_dispatch' && (inputs.instrumentation || inputs.live_catalog || inputs.live_player || inputs.alpha_smoke)
     needs: verify
     runs-on: ubuntu-26.04
     timeout-minutes: 30
@@ -133,6 +137,7 @@ jobs:
           RUN_REGRESSION: ${{ inputs.instrumentation }}
           RUN_LIVE_CATALOG: ${{ inputs.live_catalog }}
           RUN_LIVE_PLAYER: ${{ inputs.live_player }}
+          RUN_ALPHA_SMOKE: ${{ inputs.alpha_smoke }}
           PLAYER_ANIME: ${{ inputs.player_anime }}
           PLAYER_HOST: ${{ inputs.player_host }}
           YUMMY_APPLICATION_TOKEN: ${{ vars.YUMMY_APPLICATION_TOKEN }}
@@ -216,4 +221,25 @@ jobs:
               done
               test "$failed" = 0
             fi
+          fi
+          if [[ "$RUN_ALPHA_SMOKE" == true ]]; then
+            if [[ -z "$YUMMY_APPLICATION_TOKEN" ]]; then
+              echo '::error::Set the YUMMY_APPLICATION_TOKEN repository variable before running alpha checks.'
+              exit 1
+            fi
+            ./gradlew --no-daemon :app:assembleAlpha
+            apk=app/build/outputs/apk/alpha/app-alpha.apk
+            sdk="$ANDROID_HOME/build-tools/36.0.0"
+            test -s "$apk"
+            "$sdk/apksigner" verify --verbose --print-certs "$apk" > "$RUNNER_TEMP/alpha-signature.txt"
+            grep -Eq '^Verified using v[23].*scheme.*: true$' "$RUNNER_TEMP/alpha-signature.txt"
+            "$sdk/aapt2" dump badging "$apk" > "$RUNNER_TEMP/alpha-package.txt"
+            grep -Fq "package: name='dev.yummyglass.app.alpha' versionCode='10' versionName='0.9.0-alpha.2'" "$RUNNER_TEMP/alpha-package.txt"
+            if grep -q '^application-debuggable' "$RUNNER_TEMP/alpha-package.txt"; then
+              echo '::error::Alpha APK must not be debuggable'
+              exit 1
+            fi
+            sha256sum "$apk"
+            adb install -r "$apk"
+            python3 scripts/alpha-smoke.py
           fi
