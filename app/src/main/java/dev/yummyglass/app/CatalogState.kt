@@ -38,7 +38,10 @@ internal data class RecentFeedState(
     val error: String? = null
 ) {
     fun begin() = copy(loading = true, error = null)
-    fun succeeded(items: List<RecentVideo>) = RecentFeedState(items = items)
+    fun succeeded(items: List<RecentVideo>) = RecentFeedState(items = items.distinctBy { video ->
+        val episode = video.episode?.trim()?.takeIf { it.isNotEmpty() }
+        Triple(video.anime.id, episode, video.id.takeIf { episode == null })
+    })
     fun failed(cause: Exception, message: String) = RecentFeedState(
         items = if (isTemporaryReadFailure(cause)) items else emptyList(),
         error = message

@@ -280,7 +280,7 @@ private fun YummyGlass() {
                             recentState.items.isEmpty() -> Text("Новых серий пока нет.", color = scheme.onBackground)
                             else -> LazyColumn(Modifier.weight(1f), state = recentListState, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 items(recentState.items, key = { it.id }) { video ->
-                                    val details = listOfNotNull(video.episode?.let { "$it серия" }, video.dubbing, video.provider).joinToString(" · ")
+                                    val details = video.episode?.trim()?.takeIf { it.isNotEmpty() }?.let { "$it серия" }.orEmpty()
                                     val time = video.date?.let { java.time.format.DateTimeFormatter.ofPattern("dd.MM · HH:mm")
                                         .withZone(java.time.ZoneId.systemDefault()).format(java.time.Instant.ofEpochSecond(it)) }
                                     LibraryRow(video.anime, listOfNotNull(details.takeIf { it.isNotBlank() }, time).joinToString(" · "), dark) { openAnime(video.anime); initialVideoId = video.id; initialEpisode = video.episode; showEpisodes = true }

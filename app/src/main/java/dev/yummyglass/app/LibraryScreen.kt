@@ -53,8 +53,8 @@ internal fun LibraryRow(anime: Anime, subtitle: String, dark: Boolean, onOpen: (
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         Poster(anime, Modifier.width(64.dp).aspectRatio(.70f))
         Column(Modifier.weight(1f)) {
-            Text(anime.title, fontWeight = FontWeight.SemiBold)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall)
+            Text(anime.title, color = MaterialTheme.colorScheme.onBackground, fontWeight = FontWeight.SemiBold)
+            Text(subtitle, color = MaterialTheme.colorScheme.onBackground, style = MaterialTheme.typography.bodySmall)
         }
     }
 }
