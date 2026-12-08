@@ -38,25 +38,17 @@ class LiveEmbeddedPlayerInstrumentedTest {
         val api = YummyApi(BuildConfig.YUMMY_APPLICATION_TOKEN)
         fun matches(url: String) = java.net.URI(url).host.equals(host, ignoreCase = true)
         val selected = runBlocking {
-            val candidates = if (anime == "auto") {
-                val provider = host.substringBefore('.').let { if (it == "player") "aksor" else it.removeSuffix("player") }
-                val feed = api.recentVideos()
-                (feed.filter { it.provider?.contains(provider, ignoreCase = true) == true } + feed)
-                    .map { it.anime.id }.distinct().take(12)
-            } else listOf(anime)
-            var found: Triple<String, Episode, String>? = null
-            for (id in candidates) {
-                val episodes = api.episodes(id)
-                for (ep in episodes) {
-                    val source = ep.sources.mapNotNull { embeddedPlayerUrl(it.embedUrl) }.firstOrNull(::matches)
-                    if (source != null) {
-                        found = Triple(id, ep, source)
-                        break
-                    }
+            if (anime == "auto") {
+                checkNotNull(findRecentProviderFixture(api.recentVideos(), host, api::episodes)) {
+                    "No matching recent video for $host in up to 12 catalog titles"
                 }
-                if (found != null) break
+            } else {
+                val found = api.episodes(anime).firstNotNullOfOrNull { ep ->
+                    ep.sources.mapNotNull { embeddedPlayerUrl(it.embedUrl) }.firstOrNull(::matches)
+                        ?.let { Triple(anime, ep, it) }
+                }
+                checkNotNull(found) { "No supported $host source for anime $anime" }
             }
-            checkNotNull(found) { "No supported $host source in ${candidates.size} checked titles (selection: $anime)" }
         }
         val (selectedAnime, episode, source) = selected
         println("Live player fixture: anime=$selectedAnime episode=${episode.number} host=$host")
