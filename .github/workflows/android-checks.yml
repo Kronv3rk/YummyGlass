@@ -137,7 +137,14 @@ jobs:
           YUMMY_APPLICATION_TOKEN: ${{ vars.YUMMY_APPLICATION_TOKEN }}
         run: |
           set -euo pipefail
-          printf 'no\n' | avdmanager create avd --name yummyglass_ci --package "system-images;android-36;google_apis;x86_64" --force
+          export ANDROID_USER_HOME="$RUNNER_TEMP/yummyglass-android"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf 'no\n' | avdmanager create avd --name yummyglass_ci --package "system-images;android-36;google_apis;x86_64" --path "$ANDROID_AVD_HOME/yummyglass_ci.avd" --force
+          avdmanager list avd
+          test -s "$ANDROID_AVD_HOME/yummyglass_ci.ini"
+          emulator -list-avds | grep -Fxq yummyglass_ci
           emulator -version
           emulator -accel-check
           adb start-server
