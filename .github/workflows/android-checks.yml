@@ -47,7 +47,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: android-checks-${{ github.workflow }}-${{ github.ref }}${{ (inputs.alpha_smoke || inputs.persistent_signing) && '-alpha' || '' }}
+  group: android-checks-${{ github.workflow }}-${{ github.ref }}${{ (inputs.alpha_smoke || inputs.persistent_signing) && '-beta' || '' }}
   cancel-in-progress: true
 
 jobs:
@@ -114,8 +114,9 @@ jobs:
     needs: verify
     permissions:
       contents: write
+      actions: read
     runs-on: ubuntu-26.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -126,13 +127,53 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Validate release request
+      - name: Validate beta release request
         if: inputs.draft_release
         env:
           PERSISTENT_SIGNING: ${{ inputs.persistent_signing }}
+          RUN_REGRESSION: ${{ inputs.instrumentation }}
+          RUN_LIVE_CATALOG: ${{ inputs.live_catalog }}
+          RUN_LIVE_PLAYER: ${{ inputs.live_player }}
+          PLAYER_HOST: ${{ inputs.player_host }}
+          PLAYER_ANIME: ${{ inputs.player_anime }}
         run: |
+          set -euo pipefail
           test "$PERSISTENT_SIGNING" = true
+          test "$RUN_REGRESSION" = true
+          test "$RUN_LIVE_CATALOG" = true
+          test "$RUN_LIVE_PLAYER" = true
+          test "$PLAYER_HOST" = player.aksor.tv
+          test "$PLAYER_ANIME" = 1486
           test "$GITHUB_REF" = refs/heads/development/reliability
+      - name: Obtain verified previous release
+        if: inputs.draft_release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          baseline=v0.9.0-alpha.4
+          previous_run=48154946148
+          deadline=$((SECONDS + 1200))
+          while :; do
+            state=$(gh run view "$previous_run" --repo "$GITHUB_REPOSITORY" --json status,conclusion --jq 'if .status == "completed" then .conclusion else .status end')
+            case "$state" in
+              success) break ;;
+              queued|in_progress|waiting|pending|requested) ;;
+              *) echo "Previous release check did not succeed: $state"; exit 1 ;;
+            esac
+            if (( SECONDS >= deadline )); then echo 'Previous release check timed out'; exit 1; fi
+            sleep 15
+          done
+          test "$(gh release view "$baseline" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,targetCommitish --jq '.isDraft and .isPrerelease and (.targetCommitish == "1b0925a36317b92673fc3559b9b82bc3aace2743")')" = true
+          mkdir -p build/ci-alpha-signed
+          gh release download "$baseline" --repo "$GITHUB_REPOSITORY" --pattern 'Yammi-0.9.0-alpha.4.apk' --pattern SHA256SUMS --dir build/ci-alpha-signed
+          (cd build/ci-alpha-signed
+           read -r expected name < SHA256SUMS
+           [[ "$expected" =~ ^[0-9a-f]{64}$ && "$name" == Yammi-0.9.0-alpha.4.apk ]]
+           actual=$(sha256sum Yammi-0.9.0-alpha.4.apk | cut -d ' ' -f1)
+           test "$actual" = "$expected"
+           mv Yammi-0.9.0-alpha.4.apk Yammi-previous.apk)
       - name: Android SDK and emulator
         shell: bash
         run: |
@@ -153,17 +194,6 @@ jobs:
         env:
           YUMMY_APPLICATION_TOKEN: ${{ vars.YUMMY_APPLICATION_TOKEN }}
         run: ./gradlew --no-daemon :app:assembleAlpha
-      - name: Build previous alpha for upgrade test
-        if: inputs.draft_release
-        shell: bash
-        env:
-          YUMMY_APPLICATION_TOKEN: ${{ vars.YUMMY_APPLICATION_TOKEN }}
-        run: |
-          set -euo pipefail
-          baseline=17973c7f6c8ed24412167485004a455461e3f870
-          git fetch --no-tags --depth=1 origin "$baseline"
-          git worktree add --detach "$RUNNER_TEMP/yammi-base" "$baseline"
-          (cd "$RUNNER_TEMP/yammi-base" && ./gradlew --no-daemon :app:assembleAlpha)
       - name: Sign with permanent key
         if: inputs.persistent_signing
         shell: bash
@@ -171,12 +201,7 @@ jobs:
           YAMMI_SIGNING_KEYSTORE_B64: ${{ secrets.YAMMI_SIGNING_KEYSTORE_B64 }}
           YAMMI_SIGNING_PASSWORD: ${{ secrets.YAMMI_SIGNING_PASSWORD }}
           YAMMI_SIGNING_CERT_SHA256: ${{ vars.YAMMI_SIGNING_CERT_SHA256 }}
-        run: |
-          set -euo pipefail
-          bash scripts/sign-personal-apk.sh app/build/outputs/apk/alpha/app-alpha.apk build/ci-alpha-signed/Yammi-alpha.apk
-          if [[ "${{ inputs.draft_release }}" == true ]]; then
-            bash scripts/sign-personal-apk.sh "$RUNNER_TEMP/yammi-base/app/build/outputs/apk/alpha/app-alpha.apk" build/ci-alpha-signed/Yammi-previous.apk
-          fi
+        run: bash scripts/sign-personal-apk.sh app/build/outputs/apk/alpha/app-alpha.apk build/ci-alpha-signed/Yammi-beta.apk
       - name: Instrumentation on Android 16
         shell: bash
         env:
@@ -276,7 +301,7 @@ jobs:
               exit 1
             fi
             if [[ "$PERSISTENT_SIGNING" == true ]]; then
-              apk=build/ci-alpha-signed/Yammi-alpha.apk
+              apk=build/ci-alpha-signed/Yammi-beta.apk
             else
               apk=app/build/outputs/apk/alpha/app-alpha.apk
             fi
@@ -285,7 +310,7 @@ jobs:
             "$sdk/apksigner" verify --verbose --print-certs "$apk" > "$RUNNER_TEMP/alpha-signature.txt"
             grep -Eq '^Verified using v[23].*scheme.*: true$' "$RUNNER_TEMP/alpha-signature.txt"
             "$sdk/aapt2" dump badging "$apk" > "$RUNNER_TEMP/alpha-package.txt"
-            grep -Fq "package: name='dev.yummyglass.app.alpha' versionCode='12' versionName='0.9.0-alpha.4'" "$RUNNER_TEMP/alpha-package.txt"
+            grep -Fq "package: name='dev.yummyglass.app.alpha' versionCode='13' versionName='0.9.0-beta.1'" "$RUNNER_TEMP/alpha-package.txt"
             if grep -q '^application-debuggable' "$RUNNER_TEMP/alpha-package.txt"; then
               echo '::error::Alpha APK must not be debuggable'
               exit 1
@@ -294,7 +319,11 @@ jobs:
             if [[ "$RUN_DRAFT_RELEASE" == true ]]; then
               previous=build/ci-alpha-signed/Yammi-previous.apk
               "$sdk/aapt2" dump badging "$previous" > "$RUNNER_TEMP/previous-package.txt"
-              grep -Fq "package: name='dev.yummyglass.app.alpha' versionCode='11' versionName='0.9.0-alpha.3'" "$RUNNER_TEMP/previous-package.txt"
+              grep -Fq "package: name='dev.yummyglass.app.alpha' versionCode='12' versionName='0.9.0-alpha.4'" "$RUNNER_TEMP/previous-package.txt"
+              "$sdk/apksigner" verify --verbose --print-certs "$previous" > "$RUNNER_TEMP/previous-signature.txt"
+              previous_cert=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/previous-signature.txt")
+              current_cert=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/alpha-signature.txt")
+              [[ "$previous_cert" =~ ^[0-9a-f]{64}$ && "$previous_cert" == "$current_cert" ]]
               python3 scripts/alpha-upgrade.py "$previous" "$apk"
             else
               adb install -r "$apk"
@@ -308,20 +337,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag=v0.9.0-alpha.4
+          tag=v0.9.0-beta.1
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo 'Release already exists; refusing to overwrite'
             exit 1
           fi
           mkdir -p build/ci-release
-          cp build/ci-alpha-signed/Yammi-alpha.apk build/ci-release/Yammi-0.9.0-alpha.4.apk
-          (cd build/ci-release && sha256sum Yammi-0.9.0-alpha.4.apk > SHA256SUMS)
+          cp build/ci-alpha-signed/Yammi-beta.apk build/ci-release/Yammi-0.9.0-beta.1.apk
+          (cd build/ci-release && sha256sum Yammi-0.9.0-beta.1.apk > SHA256SUMS)
           cat > build/ci-release/notes.md <<'EOF'
-          Закрытая альфа Yammi. Исправлены контраст текста, дубликаты озвучек в ленте, обработка недоступной страницы Kodik.
+          Закрытая бета Yammi: каталог, поиск, числовой порядок серий, локальная библиотека, встроенный плеер Aksor.
 
-          Проверены постоянная подпись, обновление alpha.3 → alpha.4 с сохранением записи библиотеки и счётчика серий, реальная лента и навигация на Android 16. Открытие страницы плеера не подтверждает воспроизведение видео. Alloha, Kodik, авторизация, синхронизация и загрузка реальных серий остаются непроверенными.
+          Проверены модульные и регрессионные тесты, реальный каталог и воспроизведение Aksor на debug-сборке, постоянная подпись и обновление готового APK alpha.4 до beta.1 с сохранением записи библиотеки и счётчика серий. В подписанной бете проверены установка и навигация, но не измерено продвижение видеопотока.
 
-          Прежние APK с отладочной подписью могут не обновляться поверх существующей установки. Не удаляйте приложение без сохранения данных. Черновик предназначен для владельца репозитория, не для публичного распространения.
+          Alloha и Kodik, реальная авторизация, hCaptcha, синхронизация и загрузка серий остаются непроверенными. Установка на физическое устройство требует отдельной проверки. Идентификатор пакета сохраняется для совместимости с подписанной alpha.4. Черновик для владельца репозитория, не публичный релиз.
           EOF
-          gh release create "$tag" build/ci-release/Yammi-0.9.0-alpha.4.apk build/ci-release/SHA256SUMS --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease --title 'Yammi 0.9.0-alpha.4' --notes-file build/ci-release/notes.md
+          gh release create "$tag" build/ci-release/Yammi-0.9.0-beta.1.apk build/ci-release/SHA256SUMS --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease --title 'Yammi 0.9.0-beta.1' --notes-file build/ci-release/notes.md
           gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets,url --jq '{isDraft,isPrerelease,assets:[.assets[].name],url}'
