@@ -22,6 +22,10 @@ on:
         type: string
         required: false
         default: ''
+      persistent_signing:
+        description: Sign personal delivery with the configured permanent key
+        type: boolean
+        default: false
       live_player:
         description: Check embedded playback with a real provider
         type: boolean
@@ -270,19 +274,37 @@ jobs:
           sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           "$sdk/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk" --install "platforms;android-37.0" "build-tools;36.0.0"
           echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
-      - name: Build and encrypt personal alpha
+      - name: Build personal alpha
         shell: bash
         env:
           YUMMY_APPLICATION_TOKEN: ${{ vars.YUMMY_APPLICATION_TOKEN }}
-          DELIVERY_CERTIFICATE: ${{ inputs.delivery_certificate }}
         run: |
           set -euo pipefail
           test -n "$YUMMY_APPLICATION_TOKEN"
+          ./gradlew --no-daemon :app:assembleAlpha
+      - name: Sign with permanent key
+        if: inputs.persistent_signing
+        shell: bash
+        env:
+          YAMMI_SIGNING_KEYSTORE_B64: ${{ secrets.YAMMI_SIGNING_KEYSTORE_B64 }}
+          YAMMI_SIGNING_PASSWORD: ${{ secrets.YAMMI_SIGNING_PASSWORD }}
+          YAMMI_SIGNING_CERT_SHA256: ${{ vars.YAMMI_SIGNING_CERT_SHA256 }}
+        run: bash scripts/sign-personal-apk.sh app/build/outputs/apk/alpha/app-alpha.apk build/ci-alpha-signed/Yammi-alpha.apk
+      - name: Verify and encrypt personal alpha
+        shell: bash
+        env:
+          DELIVERY_CERTIFICATE: ${{ inputs.delivery_certificate }}
+          PERSISTENT_SIGNING: ${{ inputs.persistent_signing }}
+        run: |
+          set -euo pipefail
           cert="$RUNNER_TEMP/alpha-recipient.pem"
           printf '%s' "$DELIVERY_CERTIFICATE" | base64 --decode > "$cert"
           openssl x509 -in "$cert" -noout -checkend 0
-          ./gradlew --no-daemon :app:assembleAlpha
-          apk=app/build/outputs/apk/alpha/app-alpha.apk
+          if [[ "$PERSISTENT_SIGNING" == true ]]; then
+            apk=build/ci-alpha-signed/Yammi-alpha.apk
+          else
+            apk=app/build/outputs/apk/alpha/app-alpha.apk
+          fi
           sdk="$ANDROID_HOME/build-tools/36.0.0"
           test -s "$apk"
           "$sdk/apksigner" verify --verbose --print-certs "$apk" > "$RUNNER_TEMP/alpha-signature.txt"
