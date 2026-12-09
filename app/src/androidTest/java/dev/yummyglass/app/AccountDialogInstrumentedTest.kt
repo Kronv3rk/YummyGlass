@@ -53,10 +53,15 @@ class AccountDialogInstrumentedTest {
         val vault = SessionVault(context, namespace)
         val requests = AtomicInteger()
         val api = YummyApi("fixture-app", null) { uri ->
-            check(uri.path == "/users/42/lists")
-            val index = requests.incrementAndGet()
-            val body = """{"response":[{"anime_id":2,"title":"Fixture","user":{"list":{"list":{"href":"will"}}}}]}"""
-            Reply(uri.toURL(), when(index) { 1 -> 200; 2 -> 503; else -> 401 }, body)
+            when (uri.path) {
+                "/profile" -> Reply(uri.toURL(), 200, """{"response":{"id":42,"nickname":"Test account"}}""")
+                "/users/42/lists" -> {
+                    val index = requests.incrementAndGet()
+                    val body = """{"response":[{"anime_id":2,"title":"Fixture","user":{"list":{"list":{"href":"will"}}}}]}"""
+                    Reply(uri.toURL(), when(index) { 1 -> 200; 2 -> 503; else -> 401 }, body)
+                }
+                else -> error("Unexpected request path")
+            }
         }
         var activity: MainActivity? = null
         try {
@@ -81,6 +86,49 @@ class AccountDialogInstrumentedTest {
             await("Login form not restored after 401") { visible().any { it.text?.toString() == "Войти" } }
             await("Fixture session not cleared") { vault.load() == null }
             assertEquals(3, requests.get())
+        } finally {
+            instrumentation.runOnMainSync { activity?.finish() }
+            vault.clear()
+            context.deleteSharedPreferences(namespace)
+        }
+    }
+
+    @Test fun changedProfileClearsSessionWithoutImportingAnotherAccount() {
+        val context = instrumentation.targetContext
+        val namespace = "account_identity_fixture_" + System.nanoTime()
+        val vault = SessionVault(context, namespace)
+        val listRequests = AtomicInteger()
+        val imports = AtomicInteger()
+        val api = YummyApi("fixture-app", null) { uri ->
+            when (uri.path) {
+                "/profile" -> Reply(uri.toURL(), 200, """{"response":{"id":43,"nickname":"Another account"}}""")
+                "/users/42/lists" -> {
+                    listRequests.incrementAndGet()
+                    Reply(uri.toURL(), 200, """{"response":[{"anime_id":2,"title":"Fixture","user":{"list":{"list":{"href":"will"}}}}]}""")
+                }
+                else -> error("Unexpected request path")
+            }
+        }
+        var activity: MainActivity? = null
+        try {
+            vault.save(AccountSession("fixture-session", AccountProfile(42, "Test account"), System.currentTimeMillis()))
+            activity = instrumentation.startActivitySync(Intent(context, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+            val screen = activity
+            instrumentation.runOnMainSync {
+                screen.setContent {
+                    MaterialTheme {
+                        AccountDialog(api, LibraryState(), onImport = { imports.incrementAndGet(); true },
+                            onClose = {}, sessionVault = vault)
+                    }
+                }
+            }
+            click("Получить списки с сервера")
+            await("Changed account message missing") { visible().any { it.text?.toString() == "Аккаунт изменился. Войдите заново." } }
+            await("Login form not restored") { visible().any { it.text?.toString() == "Войти" } }
+            await("Fixture session not cleared") { vault.load() == null }
+            assertEquals(0, listRequests.get())
+            assertEquals(0, imports.get())
         } finally {
             instrumentation.runOnMainSync { activity?.finish() }
             vault.clear()

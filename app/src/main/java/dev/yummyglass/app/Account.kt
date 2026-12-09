@@ -4,6 +4,8 @@ import kotlinx.serialization.json.*
 
 internal data class AccountProfile(val id: Long, val nickname: String)
 
+internal class AccountIdentityException : IllegalArgumentException("Session profile changed")
+
 internal data class AccountSession(val token: String, val profile: AccountProfile, val refreshedAt: Long) {
     override fun toString() = "AccountSession(profile=$profile, refreshedAt=$refreshedAt)"
 }
@@ -14,7 +16,7 @@ private fun responseObject(raw: String): JsonObject =
 
 internal fun userAuthorization(token: String): String {
     require(token.isNotBlank() && token.length <= 8192 && token.none { it.isWhitespace() || it.isISOControl() })
-    return "Yummy $token"
+    return "Bearer $token"
 }
 
 internal fun loginBody(login: String, password: String): String {

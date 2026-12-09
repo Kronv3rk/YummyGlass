@@ -20,7 +20,7 @@ class AccountTest {
     }
     @Test fun headerInjectionIsRejected() {
         assertThrows(IllegalArgumentException::class.java) { userAuthorization("abc\r\nInjected: yes") }
-        assertEquals("Yummy sample-token", userAuthorization("sample-token"))
+        assertEquals("Bearer sample-token", userAuthorization("sample-token"))
     }
     @Test fun profileRequiresPositiveIdAndNickname() {
         assertEquals(AccountProfile(42, "Demo"), parseProfile("""{"response":{"id":42,"nickname":"Demo"}}"""))

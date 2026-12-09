@@ -93,7 +93,7 @@ class ApiTransportTest {
         assertEquals("application/json; charset=utf-8", requests[0].getRequestProperty("Content-Type"))
         assertTrue(requests[0].sent.toString("UTF-8").contains("synthetic-password"))
         assertNull(requests[0].getRequestProperty("Authorization"))
-        assertEquals("Yummy fixture-session", requests[1].getRequestProperty("Authorization"))
+        assertEquals("Bearer fixture-session", requests[1].getRequestProperty("Authorization"))
         assertNull(requests[2].getRequestProperty("Authorization"))
         assertTrue(requests.all { it.closed })
     }
@@ -150,6 +150,31 @@ class ApiTransportTest {
     private fun serverList(href: String) = """{"response":[{"anime_id":1,"title":"Test","user":{"list":{"list":{"href":"$href"}}}}]}"""
     private fun candidate() = StatusCandidate(LibraryEntry(Anime("1", "Test"), WatchStatus.COMPLETED), WatchStatus.WATCHING)
 
+    @Test fun libraryImportReadsVerifiedProfileBeforeLists() = runBlocking {
+        reply(profile())
+        reply(serverList("watch_now"))
+        val result = api().serverLibrary(session)
+        assertEquals(WatchStatus.WATCHING, result.single().status)
+        assertEquals(listOf("/profile", "/users/42/lists"), requests.map { it.url.path })
+        assertTrue(requests.all { it.getRequestProperty("Authorization") == "Bearer fixture-session" && it.closed })
+    }
+
+    @Test fun changedAccountPreventsLibraryImport() = runBlocking {
+        reply(profile(43))
+        reply(serverList("watch_now"))
+        try { api().serverLibrary(session); fail("Wrong account accepted for import") }
+        catch (_: IllegalArgumentException) {}
+        assertEquals(listOf("/profile"), requests.map { it.url.path })
+    }
+
+    @Test fun revokedSessionCannotReadPublicLibraryForImport() = runBlocking {
+        reply("", 401)
+        reply(serverList("watch_now"))
+        try { api().serverLibrary(session); fail("Revoked session accepted") }
+        catch (e: ApiFailure) { assertEquals(401, e.status) }
+        assertEquals(listOf("/profile"), requests.map { it.url.path })
+    }
+
     @Test fun confirmedStatusUsesProfileAndFreshListBeforePut() = runBlocking {
         reply(profile())
         reply(serverList("watch_now"))
@@ -158,7 +183,7 @@ class ApiTransportTest {
         assertEquals(listOf("GET","GET","PUT"), requests.map { it.requestMethod })
         assertEquals(listOf("/profile","/users/42/lists","/anime/1/list"), requests.map { it.url.path })
         assertEquals("""{"list":2}""", requests.last().sent.toString("UTF-8"))
-        assertTrue(requests.all { it.getRequestProperty("Authorization") == "Yummy fixture-session" && it.closed })
+        assertTrue(requests.all { it.getRequestProperty("Authorization") == "Bearer fixture-session" && it.closed })
     }
 
     @Test fun conflictingServerStatusPreventsPut() = runBlocking {
@@ -181,8 +206,8 @@ class ApiTransportTest {
         reply(profile(43))
         try { api().refresh(session); fail("Wrong profile accepted") }
         catch (_: IllegalArgumentException) {}
-        assertEquals("Yummy fixture-session", requests[0].getRequestProperty("Authorization"))
-        assertEquals("Yummy fixture-renewed", requests[1].getRequestProperty("Authorization"))
+        assertEquals("Bearer fixture-session", requests[0].getRequestProperty("Authorization"))
+        assertEquals("Bearer fixture-renewed", requests[1].getRequestProperty("Authorization"))
     }
 
     @Test fun captchaStopsLoginWithoutRetryOrProfileRequest() = runBlocking {
