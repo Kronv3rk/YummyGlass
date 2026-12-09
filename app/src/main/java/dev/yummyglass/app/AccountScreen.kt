@@ -35,6 +35,13 @@ internal fun AccountDialog(api: YummyApi?, local: LibraryState, onImport: (Libra
     var chosen by remember { mutableStateOf<StatusCandidate?>(null) }
     var confirmUpload by remember { mutableStateOf<StatusCandidate?>(null) }
 
+    suspend fun invalidateSession() {
+        session = null
+        try { withContext(Dispatchers.IO) { vault.clear() } }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { broken = true }
+    }
+
     fun runAction(block: suspend () -> Unit) {
         if (busy) return
         busy = true
@@ -44,13 +51,12 @@ internal fun AccountDialog(api: YummyApi?, local: LibraryState, onImport: (Libra
             try { block() }
             catch (e: CancellationException) { throw e }
             catch (_: StaleStatusException) { message = "Статус на сервере изменился. Получите списки заново." }
+            catch (_: AccountIdentityException) {
+                invalidateSession()
+                message = "Аккаунт изменился. Войдите заново."
+            }
             catch (e: ApiFailure) {
-                if (e.status == 401 && session != null) {
-                    session = null
-                    try { withContext(Dispatchers.IO) { vault.clear() } }
-                    catch (cancelled: CancellationException) { throw cancelled }
-                    catch (_: Exception) { broken = true }
-                }
+                if (e.status == 401 && session != null) invalidateSession()
                 message = when (e.status) {
                     401 -> "Сессия недействительна или данные входа неверны. Войдите заново."
                     400, 403, 422 -> "Запрос отклонён. Проверьте данные входа; сервис может требовать hCaptcha."

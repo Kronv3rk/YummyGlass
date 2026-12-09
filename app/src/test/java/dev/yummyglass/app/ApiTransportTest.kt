@@ -150,6 +150,31 @@ class ApiTransportTest {
     private fun serverList(href: String) = """{"response":[{"anime_id":1,"title":"Test","user":{"list":{"list":{"href":"$href"}}}}]}"""
     private fun candidate() = StatusCandidate(LibraryEntry(Anime("1", "Test"), WatchStatus.COMPLETED), WatchStatus.WATCHING)
 
+    @Test fun libraryImportReadsVerifiedProfileBeforeLists() = runBlocking {
+        reply(profile())
+        reply(serverList("watch_now"))
+        val result = api().serverLibrary(session)
+        assertEquals(WatchStatus.WATCHING, result.single().status)
+        assertEquals(listOf("/profile", "/users/42/lists"), requests.map { it.url.path })
+        assertTrue(requests.all { it.getRequestProperty("Authorization") == "Yummy fixture-session" && it.closed })
+    }
+
+    @Test fun changedAccountPreventsLibraryImport() = runBlocking {
+        reply(profile(43))
+        reply(serverList("watch_now"))
+        try { api().serverLibrary(session); fail("Wrong account accepted for import") }
+        catch (_: IllegalArgumentException) {}
+        assertEquals(listOf("/profile"), requests.map { it.url.path })
+    }
+
+    @Test fun revokedSessionCannotReadPublicLibraryForImport() = runBlocking {
+        reply("", 401)
+        reply(serverList("watch_now"))
+        try { api().serverLibrary(session); fail("Revoked session accepted") }
+        catch (e: ApiFailure) { assertEquals(401, e.status) }
+        assertEquals(listOf("/profile"), requests.map { it.url.path })
+    }
+
     @Test fun confirmedStatusUsesProfileAndFreshListBeforePut() = runBlocking {
         reply(profile())
         reply(serverList("watch_now"))

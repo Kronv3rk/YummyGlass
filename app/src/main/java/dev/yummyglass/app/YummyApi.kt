@@ -139,20 +139,26 @@ class YummyApi internal constructor(
     internal suspend fun refresh(current: AccountSession): AccountSession = withContext(Dispatchers.IO) {
         val access = parseRefresh(request("$BASE/profile/token", access = current.token))
         val profile = parseProfile(request("$BASE/profile", access = access))
-        require(profile.id == current.profile.id)
+        if (profile.id != current.profile.id) throw AccountIdentityException()
         current.copy(token = access, profile = profile, refreshedAt = System.currentTimeMillis())
     }
 
     internal suspend fun serverLibrary(session: AccountSession): List<ServerLibraryEntry> = withContext(Dispatchers.IO) {
+        val profile = verifiedProfile(session)
+        parseServerLibrary(request("$BASE/users/${profile.id}/lists", access = session.token))
+    }
+
+    private fun verifiedProfile(session: AccountSession): AccountProfile {
         require(session.profile.id > 0)
-        parseServerLibrary(request("$BASE/users/${session.profile.id}/lists", access = session.token))
+        val profile = parseProfile(request("$BASE/profile", access = session.token))
+        if (profile.id != session.profile.id) throw AccountIdentityException()
+        return profile
     }
 
     internal suspend fun updateStatus(session: AccountSession, candidate: StatusCandidate) = withContext(Dispatchers.IO) {
         val id = candidate.local.anime.id
         require(id.matches(Regex("[1-9][0-9]{0,9}")))
-        val profile = parseProfile(request("$BASE/profile", access = session.token))
-        require(profile.id == session.profile.id)
+        val profile = verifiedProfile(session)
         val latest = parseServerLibrary(request("$BASE/users/${profile.id}/lists", access = session.token))
         if (!statusUnchanged(candidate, latest)) throw StaleStatusException()
         val status = candidate.local.status
