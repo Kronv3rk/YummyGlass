@@ -23,8 +23,6 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
-@ManualInstrumentedTest
-@RequiresExternalSetup
 class EmbeddedPlayerLifecycleInstrumentedTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val first = "https://player.aksor.tv/fixture/1"
@@ -98,6 +96,8 @@ class EmbeddedPlayerLifecycleInstrumentedTest {
         }
     }
 
+    @ManualInstrumentedTest
+    @RequiresExternalSetup
     @Test fun rotationRetainsSelectedSourceAndPlayback() {
         val sample = checkNotNull(PlaybackCatalog.find("bbb-480p-30s"))
         withFixture("""

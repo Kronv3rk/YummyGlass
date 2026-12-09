@@ -48,6 +48,10 @@ android {
             buildConfigField("boolean", "DEMO_MEDIA", "true")
         }
     }
+    sourceSets {
+        getByName("test").kotlin.directories += "src/sharedTest/java"
+        getByName("androidTest").kotlin.directories += "src/sharedTest/java"
+    }
     buildFeatures { compose = true; buildConfig = true }
 }
 dependencies {

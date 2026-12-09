@@ -1,13 +1,10 @@
 package dev.yummyglass.app
 
-import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
-import org.junit.runner.RunWith
 
-@RunWith(AndroidJUnit4::class)
-class LiveProviderFixtureInstrumentedTest {
+class LiveProviderFixtureTest {
     private val host = "alloha.yani.tv"
     private val anime = Anime("42", "Fixture")
     private val recent = RecentVideo(22, anime, "11", "Studio B", "Alloha", 100)
