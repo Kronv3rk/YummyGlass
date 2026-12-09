@@ -4,6 +4,8 @@ import kotlinx.serialization.json.*
 
 internal data class AccountProfile(val id: Long, val nickname: String)
 
+internal class AccountIdentityException : IllegalArgumentException("Session profile changed")
+
 internal data class AccountSession(val token: String, val profile: AccountProfile, val refreshedAt: Long) {
     override fun toString() = "AccountSession(profile=$profile, refreshedAt=$refreshedAt)"
 }
