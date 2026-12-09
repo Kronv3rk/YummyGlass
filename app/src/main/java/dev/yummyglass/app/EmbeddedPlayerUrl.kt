@@ -20,3 +20,17 @@ internal fun embeddedNavigationAllowed(raw: String, mainFrame: Boolean): Boolean
     val scheme = runCatching { URI(raw).scheme }.getOrNull()
     return scheme in setOf("about", "data", "blob")
 }
+
+internal enum class SourceAvailability(val reason: String) {
+    SUPPORTED("Поддерживается"),
+    MISSING_URL("Нет ссылки на видео"),
+    UNSUPPORTED("Не поддерживается в приложении"),
+    DISABLED("Просмотр отключён в этой сборке")
+}
+
+internal fun sourceAvailability(source: VideoSource, enabled: Boolean): SourceAvailability = when {
+    !enabled -> SourceAvailability.DISABLED
+    source.embedUrl == null -> SourceAvailability.MISSING_URL
+    embeddedPlayerUrl(source.embedUrl) == null -> SourceAvailability.UNSUPPORTED
+    else -> SourceAvailability.SUPPORTED
+}

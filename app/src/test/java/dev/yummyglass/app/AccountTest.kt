@@ -12,6 +12,12 @@ class AccountTest {
         assertEquals(kotlinx.serialization.json.JsonPrimitive("p\"word"), obj["password"])
         assertEquals(kotlinx.serialization.json.JsonPrimitive(true), obj["need_json"])
     }
+    @Test fun loginBodyAcceptsUsernameWithoutEmailAddress() {
+        val raw = loginBody("  test_user  ", "fixture-password")
+        val obj = kotlinx.serialization.json.Json.parseToJsonElement(raw) as kotlinx.serialization.json.JsonObject
+        assertEquals(kotlinx.serialization.json.JsonPrimitive("test_user"), obj["login"])
+    }
+
     @Test fun successfulLoginTokenIsParsed() {
         assertEquals("sample-token", parseLogin("""{"response":{"success":true,"token":"sample-token"}}"""))
     }
