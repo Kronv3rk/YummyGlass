@@ -41,4 +41,26 @@ class ReliabilityInstrumentedTest {
             assertNotNull(cache.get("https://api.yani.tv/anime/5"))
         } finally { directory.deleteRecursively() }
     }
+    @Test fun cacheKeepsNewWriteWhenFileTimestampsAreEqualOrAhead() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val directory = File(context.cacheDir, "cache-order-test-" + System.nanoTime())
+        try {
+            val raw = "x".repeat(4 * 1024 * 1024)
+            val initial = DiskResponseCache(directory)
+            for (id in 1..3) {
+                initial.put("https://api.yani.tv/anime/$id", CacheRecord(id.toLong(), raw))
+            }
+            val future = System.currentTimeMillis() + 120_000L
+            directory.listFiles()!!.filter { it.name.endsWith(".cache") }.forEach {
+                assertTrue(it.setLastModified(future))
+            }
+            val reopened = DiskResponseCache(directory)
+            reopened.put("https://api.yani.tv/anime/4", CacheRecord(4, raw))
+            assertNotNull(reopened.get("https://api.yani.tv/anime/4"))
+            assertNull(reopened.get("https://api.yani.tv/anime/1"))
+            assertNotNull(reopened.get("https://api.yani.tv/anime/2"))
+            assertNotNull(reopened.get("https://api.yani.tv/anime/3"))
+        } finally { directory.deleteRecursively() }
+    }
+
 }
