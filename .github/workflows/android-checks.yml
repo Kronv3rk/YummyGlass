@@ -2,9 +2,19 @@ name: Android checks
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, development/reliability]
+  schedule:
+    - cron: '30 1 * * *'
   workflow_dispatch:
     inputs:
+      compatibility:
+        description: Run offline Android regression on API 26, 33 and 36
+        type: boolean
+        default: false
+      previous_release:
+        description: Previous released APK tag required for draft release
+        type: string
+        default: ''
       instrumentation:
         description: Run instrumented tests on Android 16
         type: boolean
@@ -47,8 +57,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: android-checks-${{ github.workflow }}-${{ github.ref }}${{ (inputs.alpha_smoke || inputs.persistent_signing) && '-beta' || '' }}
-  cancel-in-progress: true
+  group: android-checks-${{ github.ref }}-${{ github.event_name }}-${{ inputs.draft_release && 'release' || inputs.compatibility && 'compatibility' || (inputs.alpha_smoke || inputs.persistent_signing) && 'signed' || 'checks' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   verify:
@@ -64,49 +74,89 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
       - name: Android SDK
-        shell: bash
-        run: |
-          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
-          if [[ ! -x "$manager" ]]; then
-            echo "::error::Android SDK command-line tools unavailable at $manager"
-            exit 1
-          fi
-          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
-          echo "$sdk/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
-          "$manager" --version
-          "$manager" --sdk_root="$sdk" --install "platforms;android-37.0" "build-tools;36.0.0"
-          test -f "$sdk/platforms/android-37.0/android.jar"
-      - name: Unit tests, lint and APK
+        run: bash scripts/ci-android-sdk.sh build
+      - name: Validate check selection
+        if: inputs.compatibility
+        env:
+          OTHER_CHECKS: ${{ inputs.instrumentation || inputs.live_catalog || inputs.live_player || inputs.alpha_smoke || inputs.persistent_signing || inputs.draft_release }}
+        run: test "$OTHER_CHECKS" = false
+      - name: CI helper tests
+        run: python3 -B -m unittest discover -s scripts/tests -v
+      - name: Unit tests, lint and fixture APKs
         env:
           YUMMY_APPLICATION_TOKEN: ''
-        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest
-
-      - name: Verify demonstration APK
+          NEED_TEST_APKS: ${{ github.event_name != 'workflow_dispatch' || inputs.instrumentation || inputs.compatibility }}
+        run: |
+          set -euo pipefail
+          tasks=(:app:testDebugUnitTest :app:lintDebug :app:assembleDebug)
+          if [[ "$NEED_TEST_APKS" == true ]]; then tasks+=(:app:assembleDebugAndroidTest); fi
+          ./gradlew --no-daemon --build-cache "${tasks[@]}"
+      - name: Prepare offline test APKs
+        if: github.event_name != 'workflow_dispatch' || inputs.instrumentation || inputs.compatibility
         shell: bash
         run: |
           set -euo pipefail
-          sdk="$ANDROID_HOME/build-tools/36.0.0"
-          apk="app/build/outputs/apk/debug/app-debug.apk"
-          test -s "$apk"
-          mkdir -p build/ci-demo
-          "$sdk/apksigner" verify --verbose --print-certs "$apk" > build/ci-demo/signature.txt
-          "$sdk/aapt2" dump badging "$apk" > build/ci-demo/package.txt
-          grep -q "^package: name='dev.yummyglass.app'" build/ci-demo/package.txt
-          grep -q '^application-debuggable' build/ci-demo/package.txt
-          cp "$apk" build/ci-demo/YummyGlass-demo.apk
-          (cd build/ci-demo && sha256sum YummyGlass-demo.apk > SHA256SUMS)
-          printf 'Demonstration build without live API configuration\nCommit: %s\n' "$GITHUB_SHA" > build/ci-demo/README.txt
-      - name: Store demonstration build and checks
+          mkdir -p build/ci-test-apks
+          cp app/build/outputs/apk/debug/app-debug.apk build/ci-test-apks/
+          cp app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk build/ci-test-apks/
+          (cd build/ci-test-apks && sha256sum app-debug.apk app-debug-androidTest.apk > SHA256SUMS)
+      - name: Store offline test APKs for downstream jobs
+        if: github.event_name != 'workflow_dispatch' || inputs.instrumentation || inputs.compatibility
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
         with:
-          name: YummyGlass-demo-${{ github.sha }}
+          name: offline-test-apks
+          path: build/ci-test-apks/
+          if-no-files-found: error
+          retention-days: 1
+      - name: Store unit and lint reports
+        if: always()
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: unit-lint-reports
           path: |
-            build/ci-demo/
             app/build/test-results/testDebugUnitTest/TEST-*.xml
             app/build/reports/lint-results-debug.html
-          if-no-files-found: error
+          if-no-files-found: warn
+          retention-days: 7
+
+  regression:
+    if: github.event_name == 'pull_request' || github.event_name == 'schedule' || inputs.compatibility
+    needs: verify
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        api: ${{ fromJSON((github.event_name == 'schedule' || inputs.compatibility) && '[26,33,36]' || '[36]') }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Android SDK and emulator
+        env:
+          CI_ANDROID_API: ${{ matrix.api }}
+        run: bash scripts/ci-android-sdk.sh emulator "$CI_ANDROID_API"
+      - name: Download offline test APKs
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: offline-test-apks
+          path: build/ci-test-apks
+      - name: Android regression
+        env:
+          CI_ANDROID_API: ${{ matrix.api }}
+        run: bash scripts/ci-emulator.sh bash scripts/ci-regression.sh
+      - name: Store regression diagnostics
+        if: always()
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: android-regression-api-${{ matrix.api }}
+          path: |
+            build/ci-results/android-regression.log
+            ${{ runner.temp }}/emulator.log
+          if-no-files-found: warn
           retention-days: 7
 
   instrumentation:
@@ -127,7 +177,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Validate beta release request
+      - name: Validate release request
         if: inputs.draft_release
         env:
           PERSISTENT_SIGNING: ${{ inputs.persistent_signing }}
@@ -136,6 +186,7 @@ jobs:
           RUN_LIVE_PLAYER: ${{ inputs.live_player }}
           PLAYER_HOST: ${{ inputs.player_host }}
           PLAYER_ANIME: ${{ inputs.player_anime }}
+          PREVIOUS_RELEASE: ${{ inputs.previous_release }}
         run: |
           set -euo pipefail
           test "$PERSISTENT_SIGNING" = true
@@ -145,37 +196,33 @@ jobs:
           test "$PLAYER_HOST" = player.aksor.tv
           test "$PLAYER_ANIME" = 1486
           test "$GITHUB_REF" = refs/heads/development/reliability
+          [[ "$PREVIOUS_RELEASE" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9]+(\.[A-Za-z0-9]+)*)?$ ]]
       - name: Android SDK and emulator
-        shell: bash
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libpulse0
-          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          tools="$sdk/cmdline-tools/latest/bin"
-          "$tools/sdkmanager" --sdk_root="$sdk" --install "platforms;android-37.0" "build-tools;36.0.0" "platform-tools" "emulator" "system-images;android-36;google_apis;x86_64"
-          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
-          echo "$tools" >> "$GITHUB_PATH"
-          echo "$sdk/emulator" >> "$GITHUB_PATH"
-          echo "$sdk/platform-tools" >> "$GITHUB_PATH"
-          test -c /dev/kvm
-          sudo chown "$(id -u):$(id -g)" /dev/kvm
-          test -r /dev/kvm && test -w /dev/kvm
+        run: bash scripts/ci-android-sdk.sh emulator 36
+      - name: Download offline test APKs
+        if: inputs.instrumentation
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: offline-test-apks
+          path: build/ci-test-apks
       - name: Build personal alpha
         if: inputs.alpha_smoke || inputs.persistent_signing
         env:
           YUMMY_APPLICATION_TOKEN: ${{ vars.YUMMY_APPLICATION_TOKEN }}
-        run: ./gradlew --no-daemon :app:assembleAlpha
-      - name: Rebuild previously tested alpha.3 for upgrade test
+        run: ./gradlew --no-daemon --no-build-cache :app:assembleAlpha
+      - name: Obtain previous release APK for upgrade
         if: inputs.draft_release
         shell: bash
         env:
-          YUMMY_APPLICATION_TOKEN: ${{ vars.YUMMY_APPLICATION_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          PREVIOUS_RELEASE: ${{ inputs.previous_release }}
         run: |
           set -euo pipefail
-          baseline=17973c7f6c8ed24412167485004a455461e3f870
-          git fetch --no-tags --depth=1 origin "$baseline"
-          git worktree add --detach "$RUNNER_TEMP/yammi-base" "$baseline"
-          (cd "$RUNNER_TEMP/yammi-base" && ./gradlew --no-daemon :app:assembleAlpha)
+          test "$(gh release view "$PREVIOUS_RELEASE" --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)" = "$PREVIOUS_RELEASE"
+          mkdir -p "$RUNNER_TEMP/previous-release" build/ci-alpha-signed
+          gh release download "$PREVIOUS_RELEASE" --repo "$GITHUB_REPOSITORY" --pattern "Yammi-${PREVIOUS_RELEASE#v}.apk" --pattern SHA256SUMS --dir "$RUNNER_TEMP/previous-release"
+          previous=$(python3 -B scripts/ci_checks.py baseline "$RUNNER_TEMP/previous-release" "$PREVIOUS_RELEASE")
+          mv "$previous" build/ci-alpha-signed/Yammi-previous.apk
       - name: Sign with permanent key
         if: inputs.persistent_signing
         shell: bash
@@ -186,9 +233,6 @@ jobs:
         run: |
           set -euo pipefail
           bash scripts/sign-personal-apk.sh app/build/outputs/apk/alpha/app-alpha.apk build/ci-alpha-signed/Yammi-beta.apk
-          if [[ "${{ inputs.draft_release }}" == true ]]; then
-            bash scripts/sign-personal-apk.sh "$RUNNER_TEMP/yammi-base/app/build/outputs/apk/alpha/app-alpha.apk" build/ci-alpha-signed/Yammi-previous.apk
-          fi
       - name: Instrumentation on Android 16
         shell: bash
         env:
@@ -198,127 +242,20 @@ jobs:
           RUN_ALPHA_SMOKE: ${{ inputs.alpha_smoke || inputs.persistent_signing }}
           PERSISTENT_SIGNING: ${{ inputs.persistent_signing }}
           RUN_DRAFT_RELEASE: ${{ inputs.draft_release }}
+          PREVIOUS_RELEASE: ${{ inputs.previous_release }}
           PLAYER_ANIME: ${{ inputs.player_anime }}
           PLAYER_HOST: ${{ inputs.player_host }}
           YUMMY_APPLICATION_TOKEN: ${{ vars.YUMMY_APPLICATION_TOKEN }}
         run: |
-          set -euo pipefail
-          export ANDROID_USER_HOME="$RUNNER_TEMP/yummyglass-android"
-          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
-          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
-          mkdir -p "$ANDROID_AVD_HOME"
-          printf 'no\n' | avdmanager create avd --name yummyglass_ci --package "system-images;android-36;google_apis;x86_64" --path "$ANDROID_AVD_HOME/yummyglass_ci.avd" --force
-          avdmanager list avd
-          test -s "$ANDROID_AVD_HOME/yummyglass_ci.ini"
-          emulator -list-avds | grep -Fxq yummyglass_ci
-          emulator -version
-          emulator -accel-check
-          adb start-server
-          emulator -avd yummyglass_ci -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel on -memory 3072 > "$RUNNER_TEMP/emulator.log" 2>&1 &
-          emulator_pid=$!
-          cleanup() {
-            rc=$?
-            trap - EXIT
-            if [[ "$rc" -ne 0 ]]; then
-              echo '::group::Emulator diagnostics'
-              adb devices -l || true
-              tail -n 150 "$RUNNER_TEMP/emulator.log" || true
-              echo '::endgroup::'
-            fi
-            adb -s emulator-5554 emu kill || true
-            kill "$emulator_pid" 2>/dev/null || true
-            exit "$rc"
-          }
-          trap cleanup EXIT
-          booted=false
-          for i in {1..150}; do
-            if ! kill -0 "$emulator_pid" 2>/dev/null; then
-              echo '::error::Android emulator exited during startup'
-              exit 1
-            fi
-            if [[ "$(timeout 8 adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == 1 ]]; then
-              booted=true
-              break
-            fi
-            sleep 2
-          done
-          if [[ "$booted" != true ]]; then
-            echo '::error::Android emulator did not finish booting'
-            exit 1
-          fi
-          export ANDROID_SERIAL=emulator-5554
-          if [[ "$RUN_REGRESSION" == true ]]; then
-            YUMMY_APPLICATION_TOKEN='' ./gradlew --no-daemon :app:connectedDebugAndroidTest
-          fi
-          if [[ "$RUN_LIVE_CATALOG" == true || "$RUN_LIVE_PLAYER" == true || "$RUN_ALPHA_SMOKE" == true ]]; then
-            if [[ -z "$YUMMY_APPLICATION_TOKEN" ]]; then
-              echo '::error::Set the YUMMY_APPLICATION_TOKEN repository variable before running live checks.'
-              exit 1
-            fi
-            ./gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
-            adb install -r app/build/outputs/apk/debug/app-debug.apk
-            adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-            if [[ "$RUN_LIVE_CATALOG" == true ]]; then
-              adb shell am instrument -w -e class dev.yummyglass.app.LiveCatalogInstrumentedTest dev.yummyglass.app.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/live-catalog.log"
-              grep -Fq 'OK (2 tests)' "$RUNNER_TEMP/live-catalog.log"
-            fi
-            if [[ "$RUN_LIVE_PLAYER" == true ]]; then
-              [[ "$PLAYER_ANIME" == auto || "$PLAYER_ANIME" =~ ^[1-9][0-9]{0,9}$ ]]
-              case "$PLAYER_HOST" in
-                all) hosts=(player.aksor.tv alloha.yani.tv kodikplayer.com) ;;
-                player.aksor.tv|alloha.yani.tv|kodikplayer.com) hosts=("$PLAYER_HOST") ;;
-                *) echo '::error::Unsupported provider'; exit 1 ;;
-              esac
-              failed=0
-              for host in "${hosts[@]}"; do
-                log="$RUNNER_TEMP/live-player-$host.log"
-                if adb shell am instrument -w -e class dev.yummyglass.app.LiveEmbeddedPlayerInstrumentedTest -e testLivePlayer true -e testAnime "$PLAYER_ANIME" -e testHost "$host" dev.yummyglass.app.test/androidx.test.runner.AndroidJUnitRunner | tee "$log" && grep -Fq 'OK (1 test)' "$log"; then
-                  echo "Live player passed: $host"
-                else
-                  echo "::error::Live player check failed: $host"
-                  failed=1
-                fi
-              done
-              test "$failed" = 0
-            fi
-          fi
-          if [[ "$RUN_ALPHA_SMOKE" == true ]]; then
-            if [[ -z "$YUMMY_APPLICATION_TOKEN" ]]; then
-              echo '::error::Set the YUMMY_APPLICATION_TOKEN repository variable before running alpha checks.'
-              exit 1
-            fi
-            if [[ "$PERSISTENT_SIGNING" == true ]]; then
-              apk=build/ci-alpha-signed/Yammi-beta.apk
-            else
-              apk=app/build/outputs/apk/alpha/app-alpha.apk
-            fi
-            sdk="$ANDROID_HOME/build-tools/36.0.0"
-            test -s "$apk"
-            "$sdk/apksigner" verify --verbose --print-certs "$apk" > "$RUNNER_TEMP/alpha-signature.txt"
-            grep -Eq '^Verified using v[23].*scheme.*: true$' "$RUNNER_TEMP/alpha-signature.txt"
-            "$sdk/aapt2" dump badging "$apk" > "$RUNNER_TEMP/alpha-package.txt"
-            grep -Fq "package: name='dev.yummyglass.app.alpha' versionCode='13' versionName='0.9.0-beta.1'" "$RUNNER_TEMP/alpha-package.txt"
-            if grep -q '^application-debuggable' "$RUNNER_TEMP/alpha-package.txt"; then
-              echo '::error::Alpha APK must not be debuggable'
-              exit 1
-            fi
-            sha256sum "$apk"
-            if [[ "$RUN_DRAFT_RELEASE" == true ]]; then
-              previous=build/ci-alpha-signed/Yammi-previous.apk
-              "$sdk/aapt2" dump badging "$previous" > "$RUNNER_TEMP/previous-package.txt"
-              grep -Fq "package: name='dev.yummyglass.app.alpha' versionCode='11' versionName='0.9.0-alpha.3'" "$RUNNER_TEMP/previous-package.txt"
-              "$sdk/apksigner" verify --verbose --print-certs "$previous" > "$RUNNER_TEMP/previous-signature.txt"
-              previous_cert=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/previous-signature.txt")
-              current_cert=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/alpha-signature.txt")
-              [[ "$previous_cert" =~ ^[0-9a-f]{64}$ && "$previous_cert" == "$current_cert" ]]
-              python3 scripts/alpha-upgrade.py "$previous" "$apk"
-            else
-              adb install -r "$apk"
-            fi
-            python3 scripts/alpha-smoke.py
-            adb shell am instrument -w -e class dev.yummyglass.app.SignedPlayerSmokeInstrumentedTest -e testSignedPlayer true dev.yummyglass.app.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/signed-player.log"
-            grep -Fq 'OK (1 test)' "$RUNNER_TEMP/signed-player.log"
-          fi
+          bash scripts/ci-emulator.sh bash scripts/ci-live.sh
+      - name: Store offline regression diagnostics
+        if: always() && inputs.instrumentation
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: android-regression-manual
+          path: build/ci-results/android-regression.log
+          if-no-files-found: warn
+          retention-days: 7
       - name: Attach verified APK to draft release
         if: inputs.draft_release && inputs.persistent_signing
         shell: bash
@@ -326,20 +263,25 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag=v0.9.0-beta.1
+          version=$(cat "$RUNNER_TEMP/yammi-version.txt")
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9]+(\.[A-Za-z0-9]+)*)?$ ]]
+          # The current gate validates prereleases only. Stable release criteria remain separate.
+          [[ "$version" == *-* ]] || { echo 'Stable release gates are not implemented'; exit 1; }
+          tag="v$version"
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo 'Release already exists; refusing to overwrite'
             exit 1
           fi
           mkdir -p build/ci-release
-          cp build/ci-alpha-signed/Yammi-beta.apk build/ci-release/Yammi-0.9.0-beta.1.apk
-          (cd build/ci-release && sha256sum Yammi-0.9.0-beta.1.apk > SHA256SUMS)
+          asset="Yammi-$version.apk"
+          cp build/ci-alpha-signed/Yammi-beta.apk "build/ci-release/$asset"
+          (cd build/ci-release && sha256sum "$asset" > SHA256SUMS)
           cat > build/ci-release/notes.md <<'EOF'
-          Закрытая бета Yammi: каталог, поиск, числовой порядок серий, локальная библиотека, встроенный плеер Aksor.
+          Закрытая тестовая версия Yammi: каталог, поиск, числовой порядок серий, локальная библиотека, встроенный плеер Aksor.
 
-          Проверены модульные и регрессионные тесты, реальный каталог и воспроизведение Aksor на debug-сборке, постоянная подпись и обновление заново собранного APK ранее испытанной alpha.3 до beta.1 с сохранением записи библиотеки и счётчика серий. В подписанной бете проверены установка, навигация и открытие конкретного источника Aksor; продвижение видеопотока измерено отдельно в debug-сборке.
+          Проверены модульные и регрессионные тесты, реальный каталог и воспроизведение Aksor на debug-сборке, постоянная подпись и обновление с APK предыдущего выпуска из GitHub Releases с сохранением записи библиотеки и счётчика серий. В подписанной сборке проверены установка, навигация и открытие конкретного источника Aksor; продвижение видеопотока измерено отдельно в debug-сборке.
 
-          Alloha и Kodik, реальная авторизация, hCaptcha, синхронизация и загрузка серий остаются непроверенными. Установка на физическое устройство требует отдельной проверки. Идентификатор пакета сохраняется для совместимости с подписанной alpha.3. Черновик для владельца репозитория, не публичный релиз.
+          Alloha и Kodik, реальная авторизация, hCaptcha, синхронизация и загрузка серий остаются непроверенными. Установка на физическое устройство требует отдельной проверки. Идентификатор пакета сохранён для совместимости с предыдущей подписанной сборкой. Черновик для владельца репозитория, не публичный релиз.
           EOF
-          gh release create "$tag" build/ci-release/Yammi-0.9.0-beta.1.apk build/ci-release/SHA256SUMS --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease --title 'Yammi 0.9.0-beta.1' --notes-file build/ci-release/notes.md
+          gh release create "$tag" "build/ci-release/$asset" build/ci-release/SHA256SUMS --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease --title "Yammi $version" --notes-file build/ci-release/notes.md
           gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets,url --jq '{isDraft,isPrerelease,assets:[.assets[].name],url}'

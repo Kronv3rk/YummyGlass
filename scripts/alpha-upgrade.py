@@ -85,6 +85,8 @@ def main():
     launch()
     verify_library(title)
     print("Signed update: preserved library entry and watched count", flush=True)
+    tap(button("Назад"))
+    smoke.verify_navigation(smoke.current_feed())
     adb("shell", "am", "force-stop", smoke.PACKAGE)
 
 

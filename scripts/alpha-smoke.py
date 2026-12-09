@@ -87,11 +87,7 @@ def live_row(root, titles):
     return None
 
 
-def main():
-    assert adb("shell", "getprop", "ro.kernel.qemu").strip() == "1", "Only a test emulator is allowed"
-    titles = current_feed()
-    result = adb("shell", "am", "start", "-W", "-n", PACKAGE + "/dev.yummyglass.app.MainActivity")
-    assert "Status: ok" in result, "Alpha activity did not start"
+def verify_navigation(titles):
     row = wait_for("live feed row in alpha", lambda root: live_row(root, titles))
     print("Alpha live feed: passed", flush=True)
     tap(row)
@@ -102,6 +98,13 @@ def main():
     tap(wait_for("detail back", lambda root: enabled_text(root, "Назад")))
     wait_for("return to live feed", lambda root: live_row(root, titles))
     print("Live feed return navigation: passed", flush=True)
+
+
+def main():
+    assert adb("shell", "getprop", "ro.kernel.qemu").strip() == "1", "Only a test emulator is allowed"
+    result = adb("shell", "am", "start", "-W", "-n", PACKAGE + "/dev.yummyglass.app.MainActivity")
+    assert "Status: ok" in result, "Alpha activity did not start"
+    verify_navigation(current_feed())
 
 
 if __name__ == "__main__":
