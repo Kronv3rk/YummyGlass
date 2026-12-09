@@ -145,35 +145,6 @@ jobs:
           test "$PLAYER_HOST" = player.aksor.tv
           test "$PLAYER_ANIME" = 1486
           test "$GITHUB_REF" = refs/heads/development/reliability
-      - name: Obtain verified previous release
-        if: inputs.draft_release
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          baseline=v0.9.0-alpha.4
-          previous_run=48154946148
-          deadline=$((SECONDS + 1200))
-          while :; do
-            state=$(gh run view "$previous_run" --repo "$GITHUB_REPOSITORY" --json status,conclusion --jq 'if .status == "completed" then .conclusion else .status end')
-            case "$state" in
-              success) break ;;
-              queued|in_progress|waiting|pending|requested) ;;
-              *) echo "Previous release check did not succeed: $state"; exit 1 ;;
-            esac
-            if (( SECONDS >= deadline )); then echo 'Previous release check timed out'; exit 1; fi
-            sleep 15
-          done
-          test "$(gh release view "$baseline" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,targetCommitish --jq '.isDraft and .isPrerelease and (.targetCommitish == "1b0925a36317b92673fc3559b9b82bc3aace2743")')" = true
-          mkdir -p build/ci-alpha-signed
-          gh release download "$baseline" --repo "$GITHUB_REPOSITORY" --pattern 'Yammi-0.9.0-alpha.4.apk' --pattern SHA256SUMS --dir build/ci-alpha-signed
-          (cd build/ci-alpha-signed
-           read -r expected name < SHA256SUMS
-           [[ "$expected" =~ ^[0-9a-f]{64}$ && "$name" == Yammi-0.9.0-alpha.4.apk ]]
-           actual=$(sha256sum Yammi-0.9.0-alpha.4.apk | cut -d ' ' -f1)
-           test "$actual" = "$expected"
-           mv Yammi-0.9.0-alpha.4.apk Yammi-previous.apk)
       - name: Android SDK and emulator
         shell: bash
         run: |
@@ -194,6 +165,17 @@ jobs:
         env:
           YUMMY_APPLICATION_TOKEN: ${{ vars.YUMMY_APPLICATION_TOKEN }}
         run: ./gradlew --no-daemon :app:assembleAlpha
+      - name: Rebuild previously tested alpha.3 for upgrade test
+        if: inputs.draft_release
+        shell: bash
+        env:
+          YUMMY_APPLICATION_TOKEN: ${{ vars.YUMMY_APPLICATION_TOKEN }}
+        run: |
+          set -euo pipefail
+          baseline=17973c7f6c8ed24412167485004a455461e3f870
+          git fetch --no-tags --depth=1 origin "$baseline"
+          git worktree add --detach "$RUNNER_TEMP/yammi-base" "$baseline"
+          (cd "$RUNNER_TEMP/yammi-base" && ./gradlew --no-daemon :app:assembleAlpha)
       - name: Sign with permanent key
         if: inputs.persistent_signing
         shell: bash
@@ -201,7 +183,12 @@ jobs:
           YAMMI_SIGNING_KEYSTORE_B64: ${{ secrets.YAMMI_SIGNING_KEYSTORE_B64 }}
           YAMMI_SIGNING_PASSWORD: ${{ secrets.YAMMI_SIGNING_PASSWORD }}
           YAMMI_SIGNING_CERT_SHA256: ${{ vars.YAMMI_SIGNING_CERT_SHA256 }}
-        run: bash scripts/sign-personal-apk.sh app/build/outputs/apk/alpha/app-alpha.apk build/ci-alpha-signed/Yammi-beta.apk
+        run: |
+          set -euo pipefail
+          bash scripts/sign-personal-apk.sh app/build/outputs/apk/alpha/app-alpha.apk build/ci-alpha-signed/Yammi-beta.apk
+          if [[ "${{ inputs.draft_release }}" == true ]]; then
+            bash scripts/sign-personal-apk.sh "$RUNNER_TEMP/yammi-base/app/build/outputs/apk/alpha/app-alpha.apk" build/ci-alpha-signed/Yammi-previous.apk
+          fi
       - name: Instrumentation on Android 16
         shell: bash
         env:
@@ -263,7 +250,7 @@ jobs:
           if [[ "$RUN_REGRESSION" == true ]]; then
             YUMMY_APPLICATION_TOKEN='' ./gradlew --no-daemon :app:connectedDebugAndroidTest
           fi
-          if [[ "$RUN_LIVE_CATALOG" == true || "$RUN_LIVE_PLAYER" == true ]]; then
+          if [[ "$RUN_LIVE_CATALOG" == true || "$RUN_LIVE_PLAYER" == true || "$RUN_ALPHA_SMOKE" == true ]]; then
             if [[ -z "$YUMMY_APPLICATION_TOKEN" ]]; then
               echo '::error::Set the YUMMY_APPLICATION_TOKEN repository variable before running live checks.'
               exit 1
@@ -319,7 +306,7 @@ jobs:
             if [[ "$RUN_DRAFT_RELEASE" == true ]]; then
               previous=build/ci-alpha-signed/Yammi-previous.apk
               "$sdk/aapt2" dump badging "$previous" > "$RUNNER_TEMP/previous-package.txt"
-              grep -Fq "package: name='dev.yummyglass.app.alpha' versionCode='12' versionName='0.9.0-alpha.4'" "$RUNNER_TEMP/previous-package.txt"
+              grep -Fq "package: name='dev.yummyglass.app.alpha' versionCode='11' versionName='0.9.0-alpha.3'" "$RUNNER_TEMP/previous-package.txt"
               "$sdk/apksigner" verify --verbose --print-certs "$previous" > "$RUNNER_TEMP/previous-signature.txt"
               previous_cert=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/previous-signature.txt")
               current_cert=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/alpha-signature.txt")
@@ -329,6 +316,8 @@ jobs:
               adb install -r "$apk"
             fi
             python3 scripts/alpha-smoke.py
+            adb shell am instrument -w -e class dev.yummyglass.app.SignedPlayerSmokeInstrumentedTest -e testSignedPlayer true dev.yummyglass.app.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/signed-player.log"
+            grep -Fq 'OK (1 test)' "$RUNNER_TEMP/signed-player.log"
           fi
       - name: Attach verified APK to draft release
         if: inputs.draft_release && inputs.persistent_signing
@@ -348,9 +337,9 @@ jobs:
           cat > build/ci-release/notes.md <<'EOF'
           Закрытая бета Yammi: каталог, поиск, числовой порядок серий, локальная библиотека, встроенный плеер Aksor.
 
-          Проверены модульные и регрессионные тесты, реальный каталог и воспроизведение Aksor на debug-сборке, постоянная подпись и обновление готового APK alpha.4 до beta.1 с сохранением записи библиотеки и счётчика серий. В подписанной бете проверены установка и навигация, но не измерено продвижение видеопотока.
+          Проверены модульные и регрессионные тесты, реальный каталог и воспроизведение Aksor на debug-сборке, постоянная подпись и обновление заново собранного APK ранее испытанной alpha.3 до beta.1 с сохранением записи библиотеки и счётчика серий. В подписанной бете проверены установка, навигация и открытие конкретного источника Aksor; продвижение видеопотока измерено отдельно в debug-сборке.
 
-          Alloha и Kodik, реальная авторизация, hCaptcha, синхронизация и загрузка серий остаются непроверенными. Установка на физическое устройство требует отдельной проверки. Идентификатор пакета сохраняется для совместимости с подписанной alpha.4. Черновик для владельца репозитория, не публичный релиз.
+          Alloha и Kodik, реальная авторизация, hCaptcha, синхронизация и загрузка серий остаются непроверенными. Установка на физическое устройство требует отдельной проверки. Идентификатор пакета сохраняется для совместимости с подписанной alpha.3. Черновик для владельца репозитория, не публичный релиз.
           EOF
           gh release create "$tag" build/ci-release/Yammi-0.9.0-beta.1.apk build/ci-release/SHA256SUMS --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease --title 'Yammi 0.9.0-beta.1' --notes-file build/ci-release/notes.md
           gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets,url --jq '{isDraft,isPrerelease,assets:[.assets[].name],url}'

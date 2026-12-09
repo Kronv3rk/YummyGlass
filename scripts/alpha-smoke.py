@@ -87,13 +87,6 @@ def live_row(root, titles):
     return None
 
 
-def player_ready(root):
-    text = labels(root)
-    return (any(node.get("package") == PACKAGE and node.get("class") == "android.webkit.WebView"
-                for node in root.iter("node"))
-            and "Повторить" in text and not any(value.startswith(("Загрузка плеера", "Не удалось загрузить плеер", "Работа плеера прервана", "Плеер источника недоступен")) for value in text))
-
-
 def main():
     assert adb("shell", "getprop", "ro.kernel.qemu").strip() == "1", "Only a test emulator is allowed"
     titles = current_feed()
@@ -104,13 +97,11 @@ def main():
     tap(row)
     wait_for("episode directory", lambda root: "Серии" in labels(root))
     print("Alpha episode navigation: passed", flush=True)
-    watch = wait_for("embedded watch button", lambda root: enabled_text(root, "Смотреть в приложении"))
-    tap(watch)
-    wait_for("embedded WebView and player controls", player_ready)
-    print("Alpha embedded page: opened (video advancement not measured)", flush=True)
-    adb("shell", "input", "keyevent", "4")
-    wait_for("return to episode directory", lambda root: "Серии" in labels(root))
-    print("Alpha return navigation: passed", flush=True)
+    # The signed-player instrumentation test independently selects a known provider.
+    tap(wait_for("episode directory back", lambda root: enabled_text(root, "Назад")))
+    tap(wait_for("detail back", lambda root: enabled_text(root, "Назад")))
+    wait_for("return to live feed", lambda root: live_row(root, titles))
+    print("Live feed return navigation: passed", flush=True)
 
 
 if __name__ == "__main__":
