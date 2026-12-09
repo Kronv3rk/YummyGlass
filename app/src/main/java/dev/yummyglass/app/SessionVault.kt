@@ -45,6 +45,11 @@ internal fun unsealSession(bytes: ByteArray, key: SecretKey): AccountSession {
 }
 
 internal class SessionVault(context: Context, namespace: String = "account_session") {
+    private companion object {
+        // All vault instances share the lock so key deletion cannot interrupt decryption.
+        val storageLock = Any()
+    }
+
     private val keyAlias = "yummyglass.session.v1.$namespace"
     private val preferences = context.applicationContext.getSharedPreferences(namespace, Context.MODE_PRIVATE)
 
@@ -64,19 +69,19 @@ internal class SessionVault(context: Context, namespace: String = "account_sessi
         }.generateKey()
     }
 
-    fun load(): AccountSession? {
-        val raw = preferences.getString("sealed", null) ?: return null
-        return unsealSession(Base64.getDecoder().decode(raw), key(false))
+    fun load(): AccountSession? = synchronized(storageLock) {
+        val raw = preferences.getString("sealed", null) ?: return@synchronized null
+        unsealSession(Base64.getDecoder().decode(raw), key(false))
     }
 
     @android.annotation.SuppressLint("UseKtx") // A successful durable commit is required.
-    fun save(session: AccountSession) {
+    fun save(session: AccountSession) = synchronized(storageLock) {
         val sealed = Base64.getEncoder().encodeToString(sealSession(session, key(true)))
         check(preferences.edit().putString("sealed", sealed).commit())
     }
 
     @android.annotation.SuppressLint("UseKtx") // Verify removal after destroying the key.
-    fun clear() {
+    fun clear() = synchronized(storageLock) {
         // Destroy the key before clearing the encrypted preference.
         keys().deleteEntry(keyAlias)
         check(preferences.edit().remove("sealed").commit())
