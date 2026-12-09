@@ -93,6 +93,68 @@ class AccountDialogInstrumentedTest {
         }
     }
 
+    @Test fun usernameLoginAutomaticallyImportsMissingEntries() {
+        val context = instrumentation.targetContext
+        val namespace = "account_auto_fixture_" + System.nanoTime()
+        val vault = SessionVault(context, namespace)
+        val posted = java.io.ByteArrayOutputStream()
+        val api = YummyApi("fixture-app", null) { uri ->
+            when (uri.path) {
+                "/profile/login" -> object : HttpURLConnection(uri.toURL()) {
+                    override fun connect() {}
+                    override fun disconnect() {}
+                    override fun usingProxy() = false
+                    override fun getResponseCode() = 200
+                    override fun getOutputStream() = posted
+                    override fun getInputStream() = ByteArrayInputStream("""{"response":{"success":true,"token":"fixture-session"}}""".toByteArray())
+                }
+                "/profile" -> Reply(uri.toURL(), 200, """{"response":{"id":42,"nickname":"Test account"}}""")
+                "/users/42/lists" -> Reply(uri.toURL(), 200, """{"response":[
+                    {"anime_id":1,"title":"Local","user":{"list":{"list":{"href":"watched"}}}},
+                    {"anime_id":2,"title":"Remote","user":{"list":{"list":{"href":"will"}}}}
+                ]}""")
+                else -> error("Unexpected request path")
+            }
+        }
+        val local = LibraryState().save(Anime("1", "Local", episodes = 12), WatchStatus.WATCHING).progress("1", 4)
+        val received = java.util.concurrent.atomic.AtomicReference<LibraryState?>(null)
+        var activity: MainActivity? = null
+        try {
+            activity = instrumentation.startActivitySync(Intent(context, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+            val screen = activity
+            instrumentation.runOnMainSync {
+                screen.setContent {
+                    MaterialTheme {
+                        var library by remember { mutableStateOf(local) }
+                        AccountDialog(api, library, onImport = { library = it; received.set(it); true }, onClose = {}, sessionVault = vault)
+                    }
+                }
+            }
+            await("Username or email label missing") { visible().any { it.text?.toString()?.contains("Логин или почта") == true } }
+            await("Login fields missing") { visible().count { it.isEditable } == 2 }
+            fun enter(index: Int, value: String) {
+                val field = visible().filter { it.isEditable }[index]
+                assertTrue(field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, android.os.Bundle().apply {
+                    putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value)
+                }))
+            }
+            enter(0, "fixture_user")
+            enter(1, "fixture-password")
+            click("Войти")
+            await("Library was not imported automatically") { received.get()?.entries?.any { it.anime.id == "2" } == true }
+            val saved = checkNotNull(received.get())
+            assertEquals(WatchStatus.WATCHING, saved.entries.first { it.anime.id == "1" }.status)
+            assertEquals(4, saved.entries.first { it.anime.id == "1" }.watched)
+            assertTrue(posted.toString("UTF-8").contains("fixture_user"))
+            assertEquals(42L, vault.load()?.profile?.id)
+        } finally {
+            instrumentation.runOnMainSync { activity?.finish() }
+            vault.clear()
+            context.deleteSharedPreferences(namespace)
+        }
+    }
+
     @Test fun changedProfileClearsSessionWithoutImportingAnotherAccount() {
         val context = instrumentation.targetContext
         val namespace = "account_identity_fixture_" + System.nanoTime()

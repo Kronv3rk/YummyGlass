@@ -24,12 +24,13 @@ internal fun AccountDialog(api: YummyApi?, local: LibraryState, onImport: (Libra
     val vault = remember(sessionVault) { sessionVault ?: SessionVault(context) }
     val scope = rememberCoroutineScope()
     var session by remember { mutableStateOf<AccountSession?>(null) }
-    var email by remember { mutableStateOf("") }
+    var login by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(api != null) }
     var message by remember { mutableStateOf<String?>(null) }
     var broken by remember { mutableStateOf(false) }
     var remote by remember { mutableStateOf<List<ServerLibraryEntry>?>(null) }
+    val latestLocal by rememberUpdatedState(local)
     val preview = remote?.let { previewImport(local, it) }
     var selectStatus by remember { mutableStateOf(false) }
     var chosen by remember { mutableStateOf<StatusCandidate?>(null) }
@@ -92,21 +93,27 @@ internal fun AccountDialog(api: YummyApi?, local: LibraryState, onImport: (Libra
                         runAction { withContext(Dispatchers.IO) { vault.clear() }; broken = false }
                     }) { Text("Удалить повреждённую сессию") }
                     current == null -> {
-                        OutlinedTextField(email, { email = it.take(254) }, label = { Text("Электронная почта") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), singleLine = true,
+                        OutlinedTextField(login, { login = it.take(254) }, label = { Text("Логин или почта") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, autoCorrectEnabled = false), singleLine = true,
                             enabled = !busy, modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(password, { password = it.take(1024) }, label = { Text("Пароль") },
                             visualTransformation = PasswordVisualTransformation(),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                             enabled = !busy, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        Button(enabled = !busy && email.isNotBlank() && password.isNotEmpty(), onClick = {
+                        Button(enabled = !busy && login.isNotBlank() && password.isNotEmpty(), onClick = {
                             val secret = password
                             password = ""
                             runAction {
-                                val signedIn = api.login(email, secret)
+                                val signedIn = api.login(login, secret)
                                 withContext(Dispatchers.IO) { vault.save(signedIn) }
                                 session = signedIn
-                                email = ""
+                                login = ""
+                                val rows = api.serverLibrary(signedIn)
+                                remote = rows
+                                val imported = previewImport(latestLocal, rows)
+                                message = if (imported.added == 0 || onImport(imported.result))
+                                    "Автоматически добавлено: ${imported.added}. Различающихся статусов: ${imported.conflicts}."
+                                else "Не удалось сохранить полученные записи."
                             }
                         }, modifier = Modifier.fillMaxWidth()) { Text("Войти") }
                         Text("Пароль не сохраняется. Если сайт требует проверку hCaptcha, вход в этой версии может быть недоступен.",

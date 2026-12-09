@@ -207,6 +207,50 @@ class EpisodeNavigationInstrumentedTest {
         }
     }
 
+    @Test fun episodeShowsExplicitSelectorViewsAndUnavailableSource() {
+        val episodes = parseEpisodeDirectory("""{"response":[
+            {"video_id":11,"number":"1","views":123,"iframe_url":"https://player.aksor.tv/fixture/1","data":{"dubbing":"Студия A","player":"Aksor"}},
+            {"video_id":12,"number":"1","views":34,"iframe_url":"https://example.invalid/fixture","data":{"dubbing":"Студия B","player":"Other"}}
+        ]}""")
+        val activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+        try {
+            instrumentation.runOnMainSync {
+                activity.setContent {
+                    MaterialTheme {
+                        Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+                            EpisodeDirectoryScreen(episodes, false, null, false, {}, {})
+                        }
+                    }
+                }
+            }
+            awaitNode("Озвучка и источник")
+            awaitNode("Просмотры: 123")
+            awaitNode("1 из 2 источников поддерживается")
+            click("Студия A · Aksor")
+            val deadline = SystemClock.uptimeMillis() + 10_000
+            var labels = emptyList<String>()
+            while (SystemClock.uptimeMillis() < deadline) {
+                labels = descendants(instrumentation.uiAutomation.rootInActiveWindow)
+                    .filter { it.isVisibleToUser }.mapNotNull { it.text?.toString() }
+                if (labels.any { it.contains("Студия B · Other") } && labels.any { it.contains("Не поддерживается") }) break
+                SystemClock.sleep(150)
+            }
+            assertTrue("Unavailable source not shown: $labels", labels.any { it.contains("Студия B · Other") })
+            assertTrue("Reason missing: $labels", labels.any { it.contains("Не поддерживается") })
+            val row = descendants(instrumentation.uiAutomation.rootInActiveWindow)
+                .firstOrNull { it.text?.toString()?.contains("Студия B · Other") == true && it.isVisibleToUser }
+            assertNotNull(row)
+            var current = row
+            while (current != null) {
+                assertFalse("Unavailable source must not be selectable", current.isClickable && current.isEnabled)
+                current = current.parent
+            }
+        } finally {
+            instrumentation.runOnMainSync { activity.finish() }
+        }
+    }
+
     @Test fun unsupportedEpisodeHasNoExternalPlaybackAction() {
         val episodes = listOf(Episode("1", 1.0, listOf(
             VideoSource(10, "Other", "Other", "https://example.invalid/fixture")

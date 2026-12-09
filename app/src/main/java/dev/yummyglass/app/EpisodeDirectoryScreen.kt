@@ -6,6 +6,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -118,25 +120,45 @@ internal fun EpisodeDirectoryScreen(
                     var expanded by remember { mutableStateOf(false) }
                     val chosen = sources.firstOrNull { it.id == chosenId }
                     fun labelFor(source: VideoSource) = listOfNotNull(source.dubbing, source.provider).joinToString(" · ").ifBlank { "Источник" }
+                    Text("Озвучка и источник", style = MaterialTheme.typography.labelLarge)
+                    val available = sources.size
+                    val total = episode.sources.size
+                    Text("$available из $total источников ${if (available == 1) "поддерживается" else "поддерживаются"}",
+                        style = MaterialTheme.typography.bodySmall)
                     if (sources.isEmpty()) Text("Нет источника для просмотра в приложении")
-                    else {
-                        if (chosen == null) Text("Выбранный источник недоступен")
-                        Box {
-                            OutlinedButton(onClick = { expanded = true }, enabled = chosen == null || sources.size > 1,
-                                modifier = Modifier.fillMaxWidth()) { Text(chosen?.let(::labelFor) ?: "Выбрать другой источник") }
-                            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                                sources.forEach { source ->
-                                    DropdownMenuItem(text = { Text(labelFor(source)) }, onClick = { chosenId = source.id; expanded = false })
-                                }
+                    else if (chosen == null) Text("Выбранный источник недоступен", color = MaterialTheme.colorScheme.error)
+                    if (episode.sources.isNotEmpty()) Box {
+                        OutlinedButton(onClick = { expanded = true },
+                            enabled = chosen == null || total > 1, modifier = Modifier.fillMaxWidth()) {
+                            Text(chosen?.let(::labelFor) ?: "Выбрать другой источник", modifier = Modifier.weight(1f))
+                            val color = LocalContentColor.current
+                            Canvas(Modifier.size(12.dp)) {
+                                drawLine(color, Offset(0f, size.height * .25f), Offset(size.width / 2, size.height * .75f), strokeWidth = 2.dp.toPx())
+                                drawLine(color, Offset(size.width / 2, size.height * .75f), Offset(size.width, size.height * .25f), strokeWidth = 2.dp.toPx())
                             }
                         }
-                        if (chosen != null && embeddedPlayerUrl(chosen.embedUrl) != null) {
-                            Button(onClick = { launchEpisode(episode, chosen) },
-                                modifier = Modifier.fillMaxWidth()) { Text("Смотреть в приложении") }
+                        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }, modifier = Modifier.heightIn(max = 320.dp)) {
+                            episode.sources.forEach { source ->
+                                val availability = sourceAvailability(source, BuildConfig.EMBEDDED_PLAYBACK)
+                                DropdownMenuItem(enabled = availability == SourceAvailability.SUPPORTED,
+                                    text = {
+                                        Column {
+                                            Text(labelFor(source))
+                                            source.views?.let { Text("Просмотры: $it", style = MaterialTheme.typography.bodySmall) }
+                                            if (availability != SourceAvailability.SUPPORTED) Text(availability.reason,
+                                                style = MaterialTheme.typography.bodySmall)
+                                        }
+                                    }, onClick = { chosenId = source.id; expanded = false })
+                            }
                         }
-                        if (sources.size < episode.sources.size) {
-                            Text("Некоторые источники недоступны для встроенного просмотра.",
-                                style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (chosen != null) {
+                        Text("Просмотры: ${chosen.views ?: "нет данных"}", style = MaterialTheme.typography.bodySmall)
+                        Button(onClick = { launchEpisode(episode, chosen) },
+                            modifier = Modifier.fillMaxWidth()) { Text("Смотреть в приложении") }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(onClick = {}, enabled = false) { Text("Скачать") }
+                            Text("Нет прямой ссылки для скачивания", style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }
