@@ -102,7 +102,7 @@ class SignedPlayerSmokeInstrumentedTest {
             await("episode directory") { text("Серии") }
             if (initialLabel != chosenLabel) {
                 click(scrollTo("episode source selector") { episodeControl(episode.number, initialLabel) })
-                click(await("known Aksor source") { text(chosenLabel) })
+                click(await("known Aksor source") { nodes().firstOrNull { node -> !node.isEditable && node.isEnabled && node.text?.toString()?.let { it == chosenLabel || it.startsWith("$chosenLabel\n") } == true } })
             }
             val watch = scrollTo("selected episode watch button") {
                 if (episodeControl(episode.number, chosenLabel) != null) episodeControl(episode.number, "Смотреть в приложении") else null

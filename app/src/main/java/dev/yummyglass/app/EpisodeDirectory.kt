@@ -6,7 +6,8 @@ internal data class VideoSource(
     val id: Long,
     val dubbing: String?,
     val provider: String?,
-    val embedUrl: String?
+    val embedUrl: String?,
+    val views: Long? = null
 )
 
 internal data class Episode(
@@ -31,7 +32,8 @@ internal fun parseEpisodeDirectory(json: String): List<Episode> {
         val metadata = item["data"] as? JsonObject
         Entry(number, index, VideoSource(
             id, metadata?.text("dubbing"), metadata?.text("player"),
-            safePublicHttpsUrl(item.text("iframe_url"))
+            safePublicHttpsUrl(item.text("iframe_url")),
+            (item["views"] as? JsonPrimitive)?.longOrNull?.takeIf { it >= 0 }
         ))
     }
     require(entries.isEmpty() || videos.isNotEmpty()) { "Invalid episode response" }

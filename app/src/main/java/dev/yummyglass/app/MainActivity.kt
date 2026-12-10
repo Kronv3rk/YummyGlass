@@ -112,6 +112,26 @@ private fun YummyGlass() {
         var episodesError by remember(selected?.id) { mutableStateOf<String?>(null) }
         var episodesRetry by remember { mutableIntStateOf(0) }
         val api = remember { BuildConfig.YUMMY_APPLICATION_TOKEN.takeIf { it.isNotBlank() }?.let { YummyApi(it, java.io.File(context.cacheDir, "public_catalog_v1")) } }
+        val accountVault = remember(context) { SessionVault(context) }
+        var startupSyncBusy by remember(api) { mutableStateOf(api != null) }
+        var startupSyncMessage by remember(api) { mutableStateOf<String?>(null) }
+        LaunchedEffect(api, libraryLoaded, libraryReadable) {
+            if (!libraryLoaded) return@LaunchedEffect
+            try {
+                if (api == null || !libraryReadable) return@LaunchedEffect
+                val rows = readStoredLibrary(api, accountVault) ?: return@LaunchedEffect
+                val imported = previewImport(library, rows)
+                startupSyncMessage = if (imported.added == 0 || updateLibrary(imported.result))
+                    "Автоимпорт: ${imported.added}. Различающихся статусов: ${imported.conflicts}."
+                else "Не удалось сохранить полученные записи."
+            } catch (e: CancellationException) { throw e }
+            catch (_: AccountIdentityException) { startupSyncMessage = "Аккаунт изменился. Войдите заново." }
+            catch (e: ApiFailure) {
+                startupSyncMessage = if (e.status == 401) "Сессия истекла. Войдите заново."
+                    else "Не удалось обновить библиотеку (HTTP ${e.status})."
+            } catch (_: Exception) { startupSyncMessage = "Не удалось обновить библиотеку. Проверьте аккаунт и подключение." }
+            finally { startupSyncBusy = false }
+        }
         val showRecent = api != null && query.isBlank() && filters == DiscoveryFilter()
         val recentListState = rememberLazyListState()
         val catalogGridState = key(query, filters) { rememberLazyGridState() }
@@ -223,6 +243,8 @@ private fun YummyGlass() {
                 } else if (current == null && section == "library") {
                     CompositionLocalProvider(LocalContentColor provides scheme.onBackground) {
                         libraryError?.let { Text(it, color = scheme.error) }
+                        startupSyncMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                        if (startupSyncBusy) Text("Обновление библиотеки…", style = MaterialTheme.typography.bodySmall)
                         if (!libraryLoaded) LinearProgressIndicator(Modifier.fillMaxWidth())
                         else LibraryScreen(library, dark, onOpen = ::openAnime, onBack = { navigate(AppSection.CATALOG) })
                     }
@@ -236,7 +258,7 @@ private fun YummyGlass() {
                             Text("YummyGlass", fontSize = 14.sp, color = scheme.onBackground.copy(alpha = .7f))
                             Text("Каталог", fontSize = 34.sp, fontWeight = FontWeight.SemiBold, color = scheme.onBackground)
                         }
-                        TextButton(enabled = libraryLoaded, onClick = { settingsDialog = true }) {
+                        TextButton(enabled = libraryLoaded && !startupSyncBusy, onClick = { settingsDialog = true }) {
                             Text("Аккаунт")
                         }
                     }
@@ -403,7 +425,7 @@ private fun YummyGlass() {
         if (filterDialog) DiscoveryDialog(filters, demo, onApply = { filters = it; filterDialog = false },
             onClose = { filterDialog = false })
         if (settingsDialog) AccountDialog(api, library, onImport = ::updateLibrary,
-            onClose = { settingsDialog = false })
+            onClose = { settingsDialog = false; startupSyncMessage = null }, sessionVault = accountVault)
     }
 }
 

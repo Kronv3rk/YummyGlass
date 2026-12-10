@@ -130,8 +130,8 @@ class YummyApi internal constructor(
         publicRead("$BASE/anime/schedule", CachePolicy(120_000, 86_400_000), force, ::parseSchedule)
     }
 
-    internal suspend fun login(email: String, password: String): AccountSession = withContext(Dispatchers.IO) {
-        val access = parseLogin(request("$BASE/profile/login", body = loginBody(email, password)))
+    internal suspend fun login(login: String, password: String): AccountSession = withContext(Dispatchers.IO) {
+        val access = parseLogin(request("$BASE/profile/login", body = loginBody(login, password)))
         val profile = parseProfile(request("$BASE/profile", access = access))
         AccountSession(access, profile, System.currentTimeMillis())
     }
