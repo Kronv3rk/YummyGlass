@@ -32,13 +32,15 @@ class AccountDialogInstrumentedTest {
         fail(label)
     }
     private fun click(label: String) {
-        await("Missing button: $label") { visible().any { it.text?.toString() == label && it.isEnabled } }
-        var node = visible().firstOrNull { it.text?.toString() == label && it.isEnabled }
-        while (node != null) {
-            if (node.isClickable && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return
-            node = node.parent
+        await("Cannot click $label") {
+            var node = visible().firstOrNull { it.text?.toString() == label && it.isEnabled }
+            while (node != null) {
+                if (node.isEnabled && node.isClickable && node.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+                    return@await true
+                node = node.parent
+            }
+            false
         }
-        fail("Cannot click $label")
     }
     private class Reply(url: URL, private val code: Int, private val body: String) : HttpURLConnection(url) {
         override fun connect() {}
