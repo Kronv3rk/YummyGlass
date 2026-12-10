@@ -42,6 +42,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.collect
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -82,10 +83,14 @@ private fun YummyGlass() {
         var libraryLoaded by remember(store) { mutableStateOf(false) }
         var libraryReadable by remember(store) { mutableStateOf(false) }
         var libraryError by remember(store) { mutableStateOf<String?>(null) }
-        fun updateLibrary(next: LibraryState): Boolean {
+        var syncRevision by remember { mutableIntStateOf(0) }
+        fun updateLibrary(next: LibraryState, requestSync: Boolean = true): Boolean {
             if (!libraryReadable) return false
             if (runCatching { store.save(next) }.getOrDefault(false)) {
+                val statusesChanged = next.entries.associate { it.anime.id to it.status } !=
+                    library.entries.associate { it.anime.id to it.status }
                 library = next
+                if (requestSync && statusesChanged) syncRevision++
                 libraryError = null
                 return true
             }
@@ -113,24 +118,36 @@ private fun YummyGlass() {
         var episodesRetry by remember { mutableIntStateOf(0) }
         val api = remember { BuildConfig.YUMMY_APPLICATION_TOKEN.takeIf { it.isNotBlank() }?.let { YummyApi(it, java.io.File(context.cacheDir, "public_catalog_v1")) } }
         val accountVault = remember(context) { SessionVault(context) }
+        val statusBaseline = remember(context) {
+            StatusBaselineStore(java.io.File(context.noBackupFilesDir, "account_status_baseline.json"))
+        }
         var startupSyncBusy by remember(api) { mutableStateOf(api != null) }
         var startupSyncMessage by remember(api) { mutableStateOf<String?>(null) }
         LaunchedEffect(api, libraryLoaded, libraryReadable) {
             if (!libraryLoaded) return@LaunchedEffect
-            try {
-                if (api == null || !libraryReadable) return@LaunchedEffect
-                val rows = readStoredLibrary(api, accountVault) ?: return@LaunchedEffect
-                val imported = previewImport(library, rows)
-                startupSyncMessage = if (imported.added == 0 || updateLibrary(imported.result))
-                    "Автоимпорт: ${imported.added}. Различающихся статусов: ${imported.conflicts}."
-                else "Не удалось сохранить полученные записи."
-            } catch (e: CancellationException) { throw e }
-            catch (_: AccountIdentityException) { startupSyncMessage = "Аккаунт изменился. Войдите заново." }
-            catch (e: ApiFailure) {
-                startupSyncMessage = if (e.status == 401) "Сессия истекла. Войдите заново."
-                    else "Не удалось обновить библиотеку (HTTP ${e.status})."
-            } catch (_: Exception) { startupSyncMessage = "Не удалось обновить библиотеку. Проверьте аккаунт и подключение." }
-            finally { startupSyncBusy = false }
+            if (api == null || !libraryReadable) {
+                startupSyncBusy = false
+                return@LaunchedEffect
+            }
+            // Collect sequentially; do not cancel a write just because another status changed.
+            snapshotFlow { settingsDialog to syncRevision }.collect { (dialogOpen, _) ->
+                if (dialogOpen) return@collect
+                startupSyncBusy = true
+                try {
+                    val result = syncStoredStatuses(api, accountVault, statusBaseline,
+                        local = { library }, saveLocal = { updateLibrary(it, requestSync = false) })
+                    startupSyncMessage = result?.let {
+                        "Отправлено: ${it.uploaded}. Расхождений: ${it.conflicts.size}. " +
+                            if (it.deferred.isEmpty()) "" else "Ожидают обновления: ${it.deferred.size}."
+                    }?.trim()
+                } catch (e: CancellationException) { throw e }
+                catch (_: AccountIdentityException) { startupSyncMessage = "Аккаунт изменился. Войдите заново." }
+                catch (e: ApiFailure) {
+                    startupSyncMessage = if (e.status == 401) "Сессия истекла. Войдите заново."
+                        else "Не удалось обновить библиотеку (HTTP ${e.status})."
+                } catch (_: Exception) { startupSyncMessage = "Не удалось обновить библиотеку. Проверьте аккаунт и подключение." }
+                finally { startupSyncBusy = false }
+            }
         }
         val showRecent = api != null && query.isBlank() && filters == DiscoveryFilter()
         val recentListState = rememberLazyListState()
@@ -212,6 +229,7 @@ private fun YummyGlass() {
             selected = null; detail = null; showEpisodes = false
             keyboard?.hide()
             section = target.route
+            if (target.route == "library") syncRevision++
             if (target == AppSection.CATALOG) { query = ""; focusSearch = false }
             else focusSearch = target == AppSection.SEARCH
         }
@@ -243,7 +261,10 @@ private fun YummyGlass() {
                 } else if (current == null && section == "library") {
                     CompositionLocalProvider(LocalContentColor provides scheme.onBackground) {
                         libraryError?.let { Text(it, color = scheme.error) }
-                        startupSyncMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                        startupSyncMessage?.let {
+                            Text(it, style = MaterialTheme.typography.bodySmall)
+                            TextButton(enabled = !startupSyncBusy, onClick = { syncRevision++ }) { Text("Синхронизировать") }
+                        }
                         if (startupSyncBusy) Text("Обновление библиотеки…", style = MaterialTheme.typography.bodySmall)
                         if (!libraryLoaded) LinearProgressIndicator(Modifier.fillMaxWidth())
                         else LibraryScreen(library, dark, onOpen = ::openAnime, onBack = { navigate(AppSection.CATALOG) })
@@ -424,8 +445,9 @@ private fun YummyGlass() {
         }
         if (filterDialog) DiscoveryDialog(filters, demo, onApply = { filters = it; filterDialog = false },
             onClose = { filterDialog = false })
-        if (settingsDialog) AccountDialog(api, library, onImport = ::updateLibrary,
-            onClose = { settingsDialog = false; startupSyncMessage = null }, sessionVault = accountVault)
+        if (settingsDialog) AccountDialog(api, library, onImport = { updateLibrary(it) },
+            onClose = { settingsDialog = false; startupSyncMessage = null; syncRevision++ },
+            sessionVault = accountVault, statusBaseline = statusBaseline)
     }
 }
 

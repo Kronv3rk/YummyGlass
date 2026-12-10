@@ -19,7 +19,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun AccountDialog(api: YummyApi?, local: LibraryState, onImport: (LibraryState) -> Boolean, onClose: () -> Unit, sessionVault: SessionVault? = null) {
+internal fun AccountDialog(api: YummyApi?, local: LibraryState, onImport: (LibraryState) -> Boolean, onClose: () -> Unit, sessionVault: SessionVault? = null, statusBaseline: StatusBaselineStore? = null) {
     val context = LocalContext.current
     val vault = remember(sessionVault) { sessionVault ?: SessionVault(context) }
     val scope = rememberCoroutineScope()
@@ -38,7 +38,7 @@ internal fun AccountDialog(api: YummyApi?, local: LibraryState, onImport: (Libra
 
     suspend fun invalidateSession() {
         session = null
-        try { withContext(Dispatchers.IO) { vault.clear() } }
+        try { clearAccountSession(vault, statusBaseline) }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { broken = true }
     }
@@ -49,31 +49,34 @@ internal fun AccountDialog(api: YummyApi?, local: LibraryState, onImport: (Libra
         message = null
         remote = null; chosen = null; confirmUpload = null
         scope.launch {
-            try { block() }
-            catch (e: CancellationException) { throw e }
-            catch (_: StaleStatusException) { message = "Статус на сервере изменился. Получите списки заново." }
-            catch (_: AccountIdentityException) {
-                invalidateSession()
-                message = "Аккаунт изменился. Войдите заново."
-            }
-            catch (e: ApiFailure) {
-                if (e.status == 401 && session != null) invalidateSession()
-                message = when (e.status) {
-                    401 -> "Сессия недействительна или данные входа неверны. Войдите заново."
-                    400, 403, 422 -> "Запрос отклонён. Проверьте данные входа; сервис может требовать hCaptcha."
-                    420 -> "Сервис запросил hCaptcha. В приложении её прохождение пока не поддерживается."
-                    429 -> "Достигнут лимит запросов. Повторите позже."
-                    else -> "Сервис недоступен (HTTP ${e.status})."
+            try {
+                withAccountOperation {
+                    try { block() }
+                    catch (e: CancellationException) { throw e }
+                    catch (_: StaleStatusException) { message = "Статус на сервере изменился. Получите списки заново." }
+                    catch (_: AccountIdentityException) {
+                        invalidateSession()
+                        message = "Аккаунт изменился. Войдите заново."
+                    }
+                    catch (e: ApiFailure) {
+                        if (e.status == 401 && session != null) invalidateSession()
+                        message = when (e.status) {
+                            401 -> "Сессия недействительна или данные входа неверны. Войдите заново."
+                            400, 403, 422 -> "Запрос отклонён. Проверьте данные входа; сервис может требовать hCaptcha."
+                            420 -> "Сервис запросил hCaptcha. В приложении её прохождение пока не поддерживается."
+                            429 -> "Достигнут лимит запросов. Повторите позже."
+                            else -> "Сервис недоступен (HTTP ${e.status})."
+                        }
+                    }
+                    catch (_: Exception) { message = "Не удалось завершить операцию. Перед повтором обновите списки." }
                 }
-            }
-            catch (_: Exception) { message = "Не удалось завершить операцию. Перед повтором обновите списки." }
-            finally { busy = false }
+            } finally { busy = false }
         }
     }
 
     LaunchedEffect(api) {
         if (api != null) {
-            try { session = withContext(Dispatchers.IO) { vault.load() } }
+            try { session = withAccountOperation { withContext(Dispatchers.IO) { vault.load() } } }
             catch (e: CancellationException) { throw e }
             catch (_: Exception) { broken = true; message = "Не удалось восстановить сессию. Требуется повторный вход." }
             finally { busy = false }
@@ -90,7 +93,7 @@ internal fun AccountDialog(api: YummyApi?, local: LibraryState, onImport: (Libra
                 when {
                     api == null -> Text("В этой сборке подключение к YummyAnime недоступно. Личная библиотека работает на устройстве.")
                     broken -> TextButton(enabled = !busy, onClick = {
-                        runAction { withContext(Dispatchers.IO) { vault.clear() }; broken = false }
+                        runAction { clearAccountSession(vault, statusBaseline); broken = false }
                     }) { Text("Удалить повреждённую сессию") }
                     current == null -> {
                         OutlinedTextField(login, { login = it.take(254) }, label = { Text("Логин или почта") },
@@ -105,7 +108,10 @@ internal fun AccountDialog(api: YummyApi?, local: LibraryState, onImport: (Libra
                             password = ""
                             runAction {
                                 val signedIn = api.login(login, secret)
-                                withContext(Dispatchers.IO) { vault.save(signedIn) }
+                                withContext(Dispatchers.IO) {
+                                    statusBaseline?.clear()
+                                    vault.save(signedIn)
+                                }
                                 session = signedIn
                                 login = ""
                                 val rows = api.serverLibrary(signedIn)
@@ -145,7 +151,7 @@ internal fun AccountDialog(api: YummyApi?, local: LibraryState, onImport: (Libra
                             val candidates = statusCandidates(local, remote.orEmpty())
                             if (candidates.isNotEmpty()) {
                                 Text("Согласование статусов: ${candidates.size}", style = MaterialTheme.typography.titleSmall)
-                                Text("Выберите аниме. Изменения на сервере выполняются только по вашему подтверждению.",
+                                Text("Различающиеся статусы можно согласовать вручную.",
                                     style = MaterialTheme.typography.bodySmall)
                                 Box {
                                     OutlinedButton(enabled = !busy, onClick = { selectStatus = true },
@@ -180,9 +186,10 @@ internal fun AccountDialog(api: YummyApi?, local: LibraryState, onImport: (Libra
                         }
                         TextButton(enabled = !busy, onClick = {
                             runAction {
-                                withContext(Dispatchers.IO) { vault.clear() }
-                                session = null; remote = null; chosen = null
-                                message = "Сессия на этом устройстве удалена. Локальная библиотека сохранена."
+                                invalidateSession()
+                                remote = null; chosen = null
+                                message = if (broken) "Не удалось удалить данные сессии. Повторите."
+                                    else "Сессия на этом устройстве удалена. Локальная библиотека сохранена."
                             }
                         }) { Text("Выйти на этом устройстве") }
                     }
