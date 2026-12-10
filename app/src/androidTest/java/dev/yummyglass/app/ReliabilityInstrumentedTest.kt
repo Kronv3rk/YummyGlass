@@ -33,7 +33,6 @@ class ReliabilityInstrumentedTest {
             val raw = "x".repeat(4 * 1024 * 1024)
             for (id in 1..5) {
                 cache.put("https://api.yani.tv/anime/$id", CacheRecord(id.toLong(), raw))
-                Thread.sleep(25)
             }
             val files = directory.listFiles()!!.filter { it.name.endsWith(".cache") }
             assertTrue(files.sumOf { it.length() } <= 16L * 1024 * 1024)
@@ -41,6 +40,29 @@ class ReliabilityInstrumentedTest {
             assertNotNull(cache.get("https://api.yani.tv/anime/5"))
         } finally { directory.deleteRecursively() }
     }
+    @Test fun cacheKeepsRecentlyReadRecordAcrossReopening() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val directory = File(context.cacheDir, "cache-access-test-" + System.nanoTime())
+        try {
+            val raw = "x".repeat(4 * 1024 * 1024)
+            val initial = DiskResponseCache(directory)
+            for (id in 1..3) {
+                initial.put("https://api.yani.tv/anime/$id", CacheRecord(id.toLong(), raw))
+            }
+            val future = System.currentTimeMillis() + 120_000L
+            directory.listFiles()!!.filter { it.name.endsWith(".cache") }.forEach {
+                assertTrue(it.setLastModified(future))
+            }
+            assertNotNull(initial.get("https://api.yani.tv/anime/1"))
+            val reopened = DiskResponseCache(directory)
+            reopened.put("https://api.yani.tv/anime/4", CacheRecord(4, raw))
+            assertNull(reopened.get("https://api.yani.tv/anime/2"))
+            assertNotNull(reopened.get("https://api.yani.tv/anime/1"))
+            assertNotNull(reopened.get("https://api.yani.tv/anime/3"))
+            assertNotNull(reopened.get("https://api.yani.tv/anime/4"))
+        } finally { directory.deleteRecursively() }
+    }
+
     @Test fun cacheKeepsNewWriteWhenFileTimestampsAreEqualOrAhead() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val directory = File(context.cacheDir, "cache-order-test-" + System.nanoTime())
