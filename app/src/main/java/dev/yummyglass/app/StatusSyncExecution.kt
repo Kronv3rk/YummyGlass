@@ -49,10 +49,15 @@ internal suspend fun executeStatusSync(
             deferred.add(id)
             continue
         }
+        // Persist intent before network I/O; a lost response must not erase a later edit.
+        agreed = agreed.copy(pendingWrites = agreed.pendingWrites + (id to candidate.local.status))
+        saveBaseline(agreed)
         try {
             writeRemote(candidate)
         } catch (_: StaleStatusException) {
             checkAccount()
+            agreed = agreed.copy(pendingWrites = agreed.pendingWrites - id)
+            saveBaseline(agreed)
             conflicts.add(id)
             continue
         }
@@ -64,7 +69,10 @@ internal suspend fun executeStatusSync(
             continue
         }
         // Record the confirmed write, not a local edit that may have occurred in flight.
-        agreed = agreed.copy(statuses = agreed.statuses + (id to candidate.local.status))
+        agreed = agreed.copy(
+            statuses = agreed.statuses + (id to candidate.local.status),
+            pendingWrites = agreed.pendingWrites - id
+        )
         saveBaseline(agreed)
         uploaded++
     }

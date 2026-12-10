@@ -1,6 +1,12 @@
 package dev.yummyglass.app
 
-internal data class StatusBaseline(val accountId: Long, val statuses: Map<String, WatchStatus>)
+internal data class StatusBaseline(
+    val accountId: Long,
+    val statuses: Map<String, WatchStatus>,
+    val pendingWrites: Map<String, WatchStatus> = emptyMap()
+) {
+    init { require(pendingWrites.all { (id, status) -> statuses[id]?.let { it != status } == true }) }
+}
 
 internal data class AutomaticStatusPlan(
     val library: LibraryState,
@@ -29,6 +35,7 @@ internal fun planAutomaticStatusSync(
     val localById = local.entries.associateBy { it.anime.id }
     val remoteById = remote.associateBy { it.anime.id }
     val agreed = old.toMutableMap()
+    val pending = baseline?.pendingWrites.orEmpty().toMutableMap()
     val updated = local.entries.associateBy { it.anime.id }.toMutableMap()
     val uploads = mutableListOf<StatusCandidate>()
     val conflicts = linkedSetOf<String>()
@@ -38,7 +45,26 @@ internal fun planAutomaticStatusSync(
         val server = remoteById[id]
         val localStatus = entry?.status
         val remoteStatus = server?.status
-        val previous = old[id]
+        // Resolve an interrupted write before interpreting differences as new edits.
+        val sent = pending[id]
+        if (sent != null) {
+            when {
+                remoteStatus == sent -> {
+                    agreed[id] = sent
+                    pending.remove(id)
+                }
+                remoteStatus == old[id] -> pending.remove(id)
+                remoteStatus != null && remoteStatus == localStatus -> {
+                    agreed[id] = remoteStatus
+                    pending.remove(id)
+                }
+                else -> {
+                    conflicts.add(id)
+                    continue
+                }
+            }
+        }
+        val previous = agreed[id]
         when {
             entry == null && server == null -> agreed.remove(id)
             entry == null && previous == null && remoteStatus != null -> {
@@ -59,7 +85,7 @@ internal fun planAutomaticStatusSync(
     }
     return AutomaticStatusPlan(
         local.copy(entries = updated.values.toList()),
-        StatusBaseline(accountId, agreed.toMap()),
+        StatusBaseline(accountId, agreed.toMap(), pending.toMap()),
         uploads.toList(),
         conflicts.toSet()
     )

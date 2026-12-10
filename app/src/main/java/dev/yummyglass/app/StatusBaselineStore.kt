@@ -15,6 +15,9 @@ internal fun encodeStatusBaseline(value: StatusBaseline): String {
         put("statuses", buildJsonObject {
             value.statuses.toSortedMap().forEach { (id, status) -> put(id, status.name) }
         })
+        put("pendingWrites", buildJsonObject {
+            value.pendingWrites.toSortedMap().forEach { (id, status) -> put(id, status.name) }
+        })
     }.toString()
 }
 
@@ -23,14 +26,17 @@ internal fun decodeStatusBaseline(raw: String): StatusBaseline {
     require((root["version"] as? JsonPrimitive)?.intOrNull == 1)
     val account = (root["accountId"] as? JsonPrimitive)?.longOrNull?.takeIf { it > 0 }
         ?: throw IllegalArgumentException("Invalid baseline owner")
-    val statuses = root["statuses"] as? JsonObject ?: throw IllegalArgumentException("Missing statuses")
-    val decoded = statuses.mapValues { (id, value) ->
-        require(syncAnimeId.matches(id))
-        val status = (value as? JsonPrimitive)?.takeIf { it.isString }?.content
-            ?: throw IllegalArgumentException("Invalid status")
-        WatchStatus.valueOf(status)
+    fun statuses(key: String, optional: Boolean = false): Map<String, WatchStatus> {
+        val raw = root[key] ?: if (optional) return emptyMap() else throw IllegalArgumentException("Missing statuses")
+        val entries = raw as? JsonObject ?: throw IllegalArgumentException("Invalid statuses")
+        return entries.mapValues { (id, value) ->
+            require(syncAnimeId.matches(id))
+            val status = (value as? JsonPrimitive)?.takeIf { it.isString }?.content
+                ?: throw IllegalArgumentException("Invalid status")
+            WatchStatus.valueOf(status)
+        }
     }
-    return StatusBaseline(account, decoded)
+    return StatusBaseline(account, statuses("statuses"), statuses("pendingWrites", optional = true))
 }
 
 /** A single current-account snapshot; callers must serialize synchronization and sign-out. */

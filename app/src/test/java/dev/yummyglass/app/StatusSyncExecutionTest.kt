@@ -57,10 +57,28 @@ class StatusSyncExecutionTest {
         val f = fixture().apply { failAfterWrite = true }
         try { f.run(); fail("Expected connection failure") } catch (_: IOException) {}
         assertEquals(WatchStatus.WATCHING, f.baseline!!.statuses[a.id])
+        assertEquals(WatchStatus.COMPLETED, f.baseline!!.pendingWrites[a.id])
         f.failAfterWrite = false
         assertEquals(0, f.run().uploaded)
         assertEquals(WatchStatus.COMPLETED, f.baseline!!.statuses[a.id])
+        assertTrue(f.baseline!!.pendingWrites.isEmpty())
         assertEquals(1, f.writes)
+    }
+
+    @Test fun revertingLocalStatusWhileAcknowledgementIsLostPreservesTheNewEdit() = runBlocking {
+        val f = fixture().apply {
+            beforeWrite = { local = local.save(a, WatchStatus.WATCHING) }
+            failAfterWrite = true
+        }
+        try { f.run(); fail("Expected connection failure") } catch (_: IOException) {}
+        assertEquals(WatchStatus.WATCHING, f.local.entries.single().status)
+        assertEquals(WatchStatus.COMPLETED, f.remote.single().status)
+        f.beforeWrite = {}
+        f.failAfterWrite = false
+        assertEquals(1, f.run().uploaded)
+        assertEquals(WatchStatus.WATCHING, f.local.entries.single().status)
+        assertEquals(WatchStatus.WATCHING, f.remote.single().status)
+        assertEquals(2, f.writes)
     }
 
     @Test fun serverChangeBeforeWriteRemainsConflict() = runBlocking {
