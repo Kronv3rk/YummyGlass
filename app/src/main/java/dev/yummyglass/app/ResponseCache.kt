@@ -74,6 +74,19 @@ internal class DiskResponseCache(private val directory: File) : ResponseCache {
             .joinToString("") { "%02x".format(it.toInt() and 255) }
         return File(directory, "$name.cache")
     }
+    private fun cacheFiles(): List<File> =
+        directory.listFiles { item -> item.isFile && item.name.endsWith(".cache") }.orEmpty().toList()
+
+    private fun savedAt(file: File): Long =
+        runCatching { java.io.DataInputStream(file.inputStream()).use { it.readLong() } }.getOrDefault(Long.MIN_VALUE)
+
+    private fun markRecent(file: File) {
+        // Older Android file systems can report modification times only to the nearest second.
+        val latest = cacheFiles().filter { it != file }.maxOfOrNull { it.lastModified() } ?: 0L
+        val next = if (latest <= Long.MAX_VALUE - 1000) latest + 1000 else latest
+        file.setLastModified(maxOf(System.currentTimeMillis(), next))
+    }
+
     @Synchronized
     override fun get(key: String): CacheRecord? {
         require(publicCacheEligible(key))
@@ -82,7 +95,7 @@ internal class DiskResponseCache(private val directory: File) : ResponseCache {
         val bytes = AtomicFile(f).readFully()
         if (bytes.size !in 8..MAX_ENTRY) return null
         val savedAt = ByteBuffer.wrap(bytes, 0, 8).long
-        f.setLastModified(System.currentTimeMillis())
+        markRecent(f)
         return CacheRecord(savedAt, String(bytes, 8, bytes.size - 8, Charsets.UTF_8))
     }
     @Synchronized
@@ -102,8 +115,10 @@ internal class DiskResponseCache(private val directory: File) : ResponseCache {
             atomic.failWrite(out)
             throw e
         }
-        val files = directory.listFiles { item -> item.isFile && item.name.endsWith(".cache") }
-            .orEmpty().sortedBy { it.lastModified() }
+        markRecent(f)
+        val files = cacheFiles().sortedWith(
+            compareBy<File> { it == f }.thenBy { it.lastModified() }.thenBy { savedAt(it) }.thenBy { it.name }
+        )
         var bytes = files.sumOf { it.length() }
         var count = files.size
         for (old in files) {

@@ -3,23 +3,26 @@ package dev.yummyglass.app
 import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
-import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.MaterialTheme
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.*
+import org.junit.After
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class ReminderManagementInstrumentedTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
-    private fun nodes(node: AccessibilityNodeInfo?): List<AccessibilityNodeInfo> =
-        if (node == null) emptyList() else listOf(node) +
-            (0 until node.childCount).flatMap { nodes(node.getChild(it)) }
-    private fun visible() = nodes(instrumentation.uiAutomation.rootInActiveWindow).filter { it.isVisibleToUser }
+    private lateinit var windows: TestWindowNodes
+
+    @Before fun observeWindows() { windows = TestWindowNodes(instrumentation) }
+    @After fun restoreWindowFlags() { if (::windows.isInitialized) windows.close() }
+
+    private fun visible() = windows.nodes()
     private fun await(label: String, condition: () -> Boolean) {
         val deadline = SystemClock.uptimeMillis() + 12000
         while (SystemClock.uptimeMillis() < deadline) {
@@ -32,7 +35,7 @@ class ReminderManagementInstrumentedTest {
         await("Cannot click $label") {
             var node = visible().firstOrNull { it.text?.toString() == label && it.isEnabled }
             while (node != null) {
-                if (node.isClickable && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return@await true
+                if (node.isEnabled && node.isClickable && node.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)) return@await true
                 node = node.parent
             }
             false

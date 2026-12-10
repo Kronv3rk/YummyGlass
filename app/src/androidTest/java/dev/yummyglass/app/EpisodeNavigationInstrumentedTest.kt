@@ -12,6 +12,8 @@ import androidx.compose.ui.Modifier
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.*
+import org.junit.After
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -19,25 +21,25 @@ import org.junit.runner.RunWith
 class EpisodeNavigationInstrumentedTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
 
-    private fun descendants(node: AccessibilityNodeInfo?): List<AccessibilityNodeInfo> =
-        if (node == null) emptyList() else listOf(node) +
-            (0 until node.childCount).flatMap { descendants(node.getChild(it)) }
+    private lateinit var windows: TestWindowNodes
+
+    @Before fun observeWindows() { windows = TestWindowNodes(instrumentation) }
+    @After fun restoreWindowFlags() { if (::windows.isInitialized) windows.close() }
 
     private fun awaitNode(label: String): AccessibilityNodeInfo {
         val deadline = SystemClock.uptimeMillis() + 10_000
         while (SystemClock.uptimeMillis() < deadline) {
-            val root = instrumentation.uiAutomation.rootInActiveWindow
-            val node = descendants(root).firstOrNull { it.text?.toString() == label && it.isVisibleToUser }
+            val node = windows.nodes().firstOrNull { it.text?.toString() == label }
             if (node != null) return node
             SystemClock.sleep(150)
         }
-        throw AssertionError("Missing visible node: $label; visible text: " + descendants(instrumentation.uiAutomation.rootInActiveWindow).mapNotNull { it.text?.toString() }.take(40))
+        throw AssertionError("Missing visible node: $label; visible text: " + windows.nodes().mapNotNull { it.text?.toString() }.take(40))
     }
 
     private fun click(label: String) {
         var node: AccessibilityNodeInfo? = awaitNode(label)
         while (node != null) {
-            if (node.isClickable && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return
+            if (node.isEnabled && node.isClickable && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return
             node = node.parent
         }
         throw AssertionError("Unable to select: $label")
@@ -97,7 +99,7 @@ class EpisodeNavigationInstrumentedTest {
                 }
             }
             awaitNode("Серия 1")
-            val labels = descendants(instrumentation.uiAutomation.rootInActiveWindow)
+            val labels = windows.nodes()
                 .mapNotNull { it.text?.toString() }
             assertFalse("Alternative must not be selected silently", labels.contains("Смотреть в приложении"))
             awaitNode("Выбранный источник недоступен")
@@ -129,7 +131,7 @@ class EpisodeNavigationInstrumentedTest {
                 }
             }
             awaitNode("Серия 61")
-            val labels = descendants(instrumentation.uiAutomation.rootInActiveWindow)
+            val labels = windows.nodes()
                 .mapNotNull { it.text?.toString() }
             assertFalse("Removed source must not be silently replaced", labels.contains("Смотреть в приложении"))
             awaitNode("Выбранный источник недоступен")
@@ -193,7 +195,7 @@ class EpisodeNavigationInstrumentedTest {
             assertEquals(second.embedUrl, player2.intent.getStringExtra("player_url"))
             awaitNode("Серия 2")
             awaitNode("Повторить")
-            val next = descendants(instrumentation.uiAutomation.rootInActiveWindow)
+            val next = windows.nodes()
                 .firstOrNull { it.text?.toString() == "Следующая серия" && it.isVisibleToUser }
             assertTrue("Must not skip episode 3", next == null || !next.isEnabled)
         } finally {
@@ -231,14 +233,14 @@ class EpisodeNavigationInstrumentedTest {
             val deadline = SystemClock.uptimeMillis() + 10_000
             var labels = emptyList<String>()
             while (SystemClock.uptimeMillis() < deadline) {
-                labels = descendants(instrumentation.uiAutomation.rootInActiveWindow)
+                labels = windows.nodes()
                     .filter { it.isVisibleToUser }.mapNotNull { it.text?.toString() }
                 if (labels.any { it.contains("Студия B · Other") } && labels.any { it.contains("Не поддерживается") }) break
                 SystemClock.sleep(150)
             }
             assertTrue("Unavailable source not shown: $labels", labels.any { it.contains("Студия B · Other") })
             assertTrue("Reason missing: $labels", labels.any { it.contains("Не поддерживается") })
-            val row = descendants(instrumentation.uiAutomation.rootInActiveWindow)
+            val row = windows.nodes()
                 .firstOrNull { it.text?.toString()?.contains("Студия B · Other") == true && it.isVisibleToUser }
             assertNotNull(row)
             var current = row
@@ -269,7 +271,7 @@ class EpisodeNavigationInstrumentedTest {
                 }
             }
             assertNotNull(awaitNode("Нет источника для просмотра в приложении"))
-            val labels = descendants(instrumentation.uiAutomation.rootInActiveWindow).mapNotNull { it.text?.toString() }
+            val labels = windows.nodes().mapNotNull { it.text?.toString() }
             assertFalse(labels.any { it.contains("браузер", ignoreCase = true) })
             assertFalse(labels.contains("Смотреть в приложении"))
         } finally {
