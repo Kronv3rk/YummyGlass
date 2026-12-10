@@ -19,34 +19,50 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun AccountDialog(api: YummyApi?, local: LibraryState, onImport: (LibraryState) -> Boolean, onClose: () -> Unit) {
+internal fun AccountDialog(api: YummyApi?, local: LibraryState, onImport: (LibraryState) -> Boolean, onClose: () -> Unit, sessionVault: SessionVault? = null) {
     val context = LocalContext.current
-    val vault = remember { SessionVault(context) }
+    val vault = remember(sessionVault) { sessionVault ?: SessionVault(context) }
     val scope = rememberCoroutineScope()
     var session by remember { mutableStateOf<AccountSession?>(null) }
-    var email by remember { mutableStateOf("") }
+    var login by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(api != null) }
     var message by remember { mutableStateOf<String?>(null) }
     var broken by remember { mutableStateOf(false) }
     var remote by remember { mutableStateOf<List<ServerLibraryEntry>?>(null) }
+    val latestLocal by rememberUpdatedState(local)
     val preview = remote?.let { previewImport(local, it) }
     var selectStatus by remember { mutableStateOf(false) }
     var chosen by remember { mutableStateOf<StatusCandidate?>(null) }
     var confirmUpload by remember { mutableStateOf<StatusCandidate?>(null) }
 
+    suspend fun invalidateSession() {
+        session = null
+        try { withContext(Dispatchers.IO) { vault.clear() } }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { broken = true }
+    }
+
     fun runAction(block: suspend () -> Unit) {
         if (busy) return
         busy = true
         message = null
+        remote = null; chosen = null; confirmUpload = null
         scope.launch {
             try { block() }
             catch (e: CancellationException) { throw e }
             catch (_: StaleStatusException) { message = "Статус на сервере изменился. Получите списки заново." }
+            catch (_: AccountIdentityException) {
+                invalidateSession()
+                message = "Аккаунт изменился. Войдите заново."
+            }
             catch (e: ApiFailure) {
+                if (e.status == 401 && session != null) invalidateSession()
                 message = when (e.status) {
-                    400, 401, 403, 422 -> "Запрос отклонён. Проверьте данные входа; сервис может требовать hCaptcha."
-                    420, 429 -> "Достигнут лимит запросов. Повторите позже."
+                    401 -> "Сессия недействительна или данные входа неверны. Войдите заново."
+                    400, 403, 422 -> "Запрос отклонён. Проверьте данные входа; сервис может требовать hCaptcha."
+                    420 -> "Сервис запросил hCaptcha. В приложении её прохождение пока не поддерживается."
+                    429 -> "Достигнут лимит запросов. Повторите позже."
                     else -> "Сервис недоступен (HTTP ${e.status})."
                 }
             }
@@ -77,21 +93,27 @@ internal fun AccountDialog(api: YummyApi?, local: LibraryState, onImport: (Libra
                         runAction { withContext(Dispatchers.IO) { vault.clear() }; broken = false }
                     }) { Text("Удалить повреждённую сессию") }
                     current == null -> {
-                        OutlinedTextField(email, { email = it.take(254) }, label = { Text("Электронная почта") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), singleLine = true,
+                        OutlinedTextField(login, { login = it.take(254) }, label = { Text("Логин или почта") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, autoCorrectEnabled = false), singleLine = true,
                             enabled = !busy, modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(password, { password = it.take(1024) }, label = { Text("Пароль") },
                             visualTransformation = PasswordVisualTransformation(),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                             enabled = !busy, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        Button(enabled = !busy && email.isNotBlank() && password.isNotEmpty(), onClick = {
+                        Button(enabled = !busy && login.isNotBlank() && password.isNotEmpty(), onClick = {
                             val secret = password
                             password = ""
                             runAction {
-                                val signedIn = api.login(email, secret)
+                                val signedIn = api.login(login, secret)
                                 withContext(Dispatchers.IO) { vault.save(signedIn) }
                                 session = signedIn
-                                email = ""
+                                login = ""
+                                val rows = api.serverLibrary(signedIn)
+                                remote = rows
+                                val imported = previewImport(latestLocal, rows)
+                                message = if (imported.added == 0 || onImport(imported.result))
+                                    "Автоматически добавлено: ${imported.added}. Различающихся статусов: ${imported.conflicts}."
+                                else "Не удалось сохранить полученные записи."
                             }
                         }, modifier = Modifier.fillMaxWidth()) { Text("Войти") }
                         Text("Пароль не сохраняется. Если сайт требует проверку hCaptcha, вход в этой версии может быть недоступен.",
@@ -181,7 +203,7 @@ internal fun AccountDialog(api: YummyApi?, local: LibraryState, onImport: (Libra
                 TextButton(onClick = {
                     confirmUpload = null
                     val current = session
-                    if (api != null && current != null) runAction {
+                    if (api != null && current != null && candidate in statusCandidates(local, remote.orEmpty())) runAction {
                         remote = null
                         chosen = null
                         val active = if (refreshDue(current.refreshedAt, System.currentTimeMillis())) {

@@ -76,6 +76,7 @@ internal class LibraryStore(context: Context, demo: Boolean, namespace: String =
     private val legacy = app.getSharedPreferences(namespace, Context.MODE_PRIVATE)
     private val file = android.util.AtomicFile(java.io.File(app.noBackupFilesDir, "$namespace.json"))
     private var ready = false
+    private var lastSaved: LibraryState? = null
 
     @Synchronized
     fun load(): LibraryState {
@@ -91,6 +92,7 @@ internal class LibraryStore(context: Context, demo: Boolean, namespace: String =
             if (raw != null) write(migrated)
             migrated
         }
+        lastSaved = state
         ready = true
         return state
     }
@@ -110,7 +112,10 @@ internal class LibraryStore(context: Context, demo: Boolean, namespace: String =
     @Synchronized
     fun save(state: LibraryState): Boolean = try {
         if (!ready) load()
-        write(state)
+        if (state != lastSaved) {
+            write(state)
+            lastSaved = state
+        }
         true
     } catch (_: Exception) { false }
 }

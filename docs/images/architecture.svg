@@ -29,12 +29,12 @@
 <text x="366" y="269">Вход · согласование</text><text x="629" y="269">Android Keystore · AES-GCM</text>
 <text x="366" y="373">Статусы · прогресс</text><text x="629" y="373">AtomicFile · JSON</text>
 <text x="366" y="478">Media3 · DownloadManager</text><text x="629" y="478">SimpleCache · DownloadIndex</text>
-<text x="910" y="165">Каталог · профиль · списки</text><text x="910" y="478">Внешний плеер</text>
-<text x="366" y="496">Проверенный тестовый MP4</text><text x="910" y="496">Открытие в браузере</text>
+<text x="910" y="165">Каталог · профиль · списки</text><text x="910" y="478">Страница плеера</text>
+<text x="366" y="496">Встроенный WebView</text><text x="910" y="496">HTTPS · iframe</text>
 </g>
 <g stroke="#9db4d0" stroke-width="2" fill="none" marker-end="url(#arrow)">
 <path d="M222 150H253"/><path d="M474 150H509"/><path d="M744 150H803"/>
 <path d="M138 188V254H253"/><path d="M474 254H509"/><path d="M366 216V193"/>
 <path d="M138 254V358H253"/><path d="M474 358H509"/><path d="M366 292V315"/>
-<path d="M138 358V470H253"/><path d="M474 470H509"/><path d="M138 470V527H910V521" stroke-dasharray="5 5"/>
+<path d="M138 358V470H253"/><path d="M474 470H509"/><path d="M366 516V527H910V521" stroke-dasharray="5 5"/>
 </g></g></svg>

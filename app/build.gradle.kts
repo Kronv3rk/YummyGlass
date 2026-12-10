@@ -11,15 +11,51 @@ android {
     defaultConfig {
         applicationId = "dev.yummyglass.app"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        testInstrumentationRunnerArguments["notAnnotation"] = if (applicationToken.isBlank())
+            "dev.yummyglass.app.RequiresExternalSetup" else "dev.yummyglass.app.ManualInstrumentedTest"
         minSdk = 26
         targetSdk = 36
         buildConfigField("String", "YUMMY_APPLICATION_TOKEN", "\"" + applicationToken + "\"")
-        versionCode = 8
-        versionName = "0.8.0"
+        buildConfigField("boolean", "DEMO_MEDIA", "false")
+        buildConfigField("boolean", "EMBEDDED_PLAYBACK", "false")
+        versionCode = 14
+        versionName = "0.9.0"
+    }
+    buildTypes {
+        debug {
+            buildConfigField("boolean", "EMBEDDED_PLAYBACK", "true")
+            buildConfigField("boolean", "DEMO_MEDIA", "true")
+        }
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+        }
+        create("alpha") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".alpha"
+            versionNameSuffix = "-beta.2"
+            buildConfigField("boolean", "EMBEDDED_PLAYBACK", "true")
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
+        }
+        create("optimized") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".optimized"
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
+            buildConfigField("String", "YUMMY_APPLICATION_TOKEN", "\"\"")
+            buildConfigField("boolean", "DEMO_MEDIA", "true")
+        }
+    }
+    sourceSets {
+        getByName("test").kotlin.directories += "src/sharedTest/java"
+        getByName("androidTest").kotlin.directories += "src/sharedTest/java"
     }
     buildFeatures { compose = true; buildConfig = true }
 }
 dependencies {
+    implementation("com.google.guava:guava:33.7.2-android") // GHSA-xxph-c9ww-hj94
     implementation("androidx.media3:media3-exoplayer:1.11.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.11.1")
     implementation("androidx.media3:media3-exoplayer-dash:1.11.1")
@@ -33,7 +69,7 @@ dependencies {
     implementation("androidx.savedstate:savedstate:1.4.0")
     implementation("androidx.savedstate:savedstate-compose:1.4.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.10.0")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json-jvm:1.9.0")
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test:runner:1.7.0")
@@ -48,6 +84,6 @@ val verifyReleaseConfiguration by tasks.registering {
     }
 }
 
-tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+tasks.matching { it.name == "preReleaseBuild" || it.name == "preAlphaBuild" }.configureEach {
     dependsOn(verifyReleaseConfiguration)
 }

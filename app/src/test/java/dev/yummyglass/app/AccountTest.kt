@@ -12,6 +12,12 @@ class AccountTest {
         assertEquals(kotlinx.serialization.json.JsonPrimitive("p\"word"), obj["password"])
         assertEquals(kotlinx.serialization.json.JsonPrimitive(true), obj["need_json"])
     }
+    @Test fun loginBodyAcceptsUsernameWithoutEmailAddress() {
+        val raw = loginBody("  test_user  ", "fixture-password")
+        val obj = kotlinx.serialization.json.Json.parseToJsonElement(raw) as kotlinx.serialization.json.JsonObject
+        assertEquals(kotlinx.serialization.json.JsonPrimitive("test_user"), obj["login"])
+    }
+
     @Test fun successfulLoginTokenIsParsed() {
         assertEquals("sample-token", parseLogin("""{"response":{"success":true,"token":"sample-token"}}"""))
     }
@@ -20,7 +26,7 @@ class AccountTest {
     }
     @Test fun headerInjectionIsRejected() {
         assertThrows(IllegalArgumentException::class.java) { userAuthorization("abc\r\nInjected: yes") }
-        assertEquals("Yummy sample-token", userAuthorization("sample-token"))
+        assertEquals("Bearer sample-token", userAuthorization("sample-token"))
     }
     @Test fun profileRequiresPositiveIdAndNickname() {
         assertEquals(AccountProfile(42, "Demo"), parseProfile("""{"response":{"id":42,"nickname":"Demo"}}"""))
@@ -69,4 +75,19 @@ class AccountTest {
     @Test fun sessionToStringDoesNotRevealToken() {
         assertFalse(AccountSession("sample-token", AccountProfile(42,"Demo"), 1000).toString().contains("sample-token"))
     }
+
+    @Test fun conflictingDuplicateServerStatusIsRejected() {
+        assertThrows(IllegalArgumentException::class.java) {
+            parseServerLibrary("""{"response":[
+                {"anime_id":1,"title":"Test","user":{"list":{"list":{"href":"watch_now","id":0}}}},
+                {"anime_id":1,"title":"Test","user":{"list":{"list":{"href":"watched","id":2}}}}
+            ]}""")
+        }
+    }
+
+    @Test fun identicalDuplicateServerRowsAreDeduplicated() {
+        val row = """{"anime_id":1,"title":"Test","user":{"list":{"list":{"href":"watch_now","id":0}}}}"""
+        assertEquals(1, parseServerLibrary("""{"response":[$row,$row]}""").size)
+    }
+
 }

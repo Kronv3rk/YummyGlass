@@ -4,6 +4,8 @@ import kotlinx.serialization.json.*
 
 internal data class AccountProfile(val id: Long, val nickname: String)
 
+internal class AccountIdentityException : IllegalArgumentException("Session profile changed")
+
 internal data class AccountSession(val token: String, val profile: AccountProfile, val refreshedAt: Long) {
     override fun toString() = "AccountSession(profile=$profile, refreshedAt=$refreshedAt)"
 }
@@ -14,7 +16,7 @@ private fun responseObject(raw: String): JsonObject =
 
 internal fun userAuthorization(token: String): String {
     require(token.isNotBlank() && token.length <= 8192 && token.none { it.isWhitespace() || it.isISOControl() })
-    return "Yummy $token"
+    return "Bearer $token"
 }
 
 internal fun loginBody(login: String, password: String): String {
@@ -57,7 +59,7 @@ internal data class ServerLibraryEntry(val anime: Anime, val status: WatchStatus
 internal fun parseServerLibrary(raw: String): List<ServerLibraryEntry> {
     val items = (Json.parseToJsonElement(raw) as? JsonObject)?.get("response") as? JsonArray
         ?: throw IllegalArgumentException("Missing list")
-    return items.map { value ->
+    val parsed = items.map { value ->
         val item = value.jsonObject
         val list = ((item["user"] as? JsonObject)?.get("list") as? JsonObject)
         val status = when (((list?.get("list") as? JsonObject)?.get("href") as? JsonPrimitive)?.contentOrNull) {
@@ -69,7 +71,11 @@ internal fun parseServerLibrary(raw: String): List<ServerLibraryEntry> {
             else -> null
         }
         ServerLibraryEntry(mapAnime(item), status, (list?.get("is_fav") as? JsonPrimitive)?.booleanOrNull == true)
-    }.distinctBy { it.anime.id }
+    }
+    require(parsed.groupBy { it.anime.id }.values.all { rows ->
+        rows.map { it.status to it.favorite }.distinct().size == 1
+    }) { "Conflicting server library entries" }
+    return parsed.distinctBy { it.anime.id }
 }
 
 internal data class LibraryImport(val result: LibraryState, val added: Int, val conflicts: Int)
